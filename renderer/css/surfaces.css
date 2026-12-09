@@ -268,7 +268,10 @@
 .ox-tr:hover .ox-rowactions { opacity: 1; transform: none; }
 
 /* ── Tabla ────────────────────────────────────────────────────────────────── */
-.ox-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--ox-fs-12); }
+/* line-height: normal es el interlineado con el que se diseñó la tabla: sin doctype,
+   Chromium no se la dejaba heredar al body. Con el doctype la heredaba y cada fila
+   crecía 3px (Atlas, dic 2026). */
+.ox-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--ox-fs-12); line-height: normal; }
 .ox-table th {
   position: sticky;
   top: 0;
@@ -296,6 +299,7 @@
   color: var(--ox-text-2);
   box-shadow: inset 0 -1px 0 var(--ox-line);
   user-select: text;
+  transition: background-color var(--ox-t-1) var(--ox-ease-soft);
 }
 /* Una fila con tabindex (se abre con Enter) lleva el anillo hacia adentro: la
    fila va de borde a borde de su tabla, y la tabla muchas veces de borde a
@@ -363,7 +367,7 @@
   font-size: var(--ox-fs-12);
   font-weight: var(--ox-w-medium);
   cursor: default;
-  transition: color var(--ox-t-2) var(--ox-ease-soft);
+  transition: color var(--ox-t-2) var(--ox-ease-soft), outline-color var(--ox-t-1) var(--ox-ease-soft);
 }
 .ox-tab:hover { color: var(--ox-text-2); }
 .ox-tab.is-active { color: var(--ox-text); }

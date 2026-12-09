@@ -133,12 +133,12 @@ p, code, pre,
 :where(a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]) {
   outline: 1.5px solid transparent;
   outline-offset: 2px;
+  transition: outline-color var(--ox-t-1) var(--ox-ease-soft);
 }
 :focus-visible {
   outline: 1.5px solid var(--ox-ring);
   outline-offset: 2px;
   border-radius: var(--ox-r-sm);
-  transition: outline-color var(--ox-t-1) var(--ox-ease-soft);
 }
 [data-sin-anillo][data-sin-anillo]:focus-visible { outline-color: transparent; }
 
