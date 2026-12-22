@@ -10,6 +10,11 @@ const cheerio = require('cheerio');
 const { makeDocument, makeSection, makeTable } = require('../document.cjs');
 const { decodeText } = require('../encoding.cjs');
 
+/* Lo que corta el renglón. Lo demás (span, b, a…) es texto corrido. */
+const BLOQUES = new Set(['address', 'article', 'aside', 'blockquote', 'body', 'center', 'dd', 'details', 'dialog', 'div', 'dl', 'dt',
+  'fieldset', 'figcaption', 'figure', 'footer', 'form', 'header', 'hr', 'legend', 'li', 'main', 'ol', 'p', 'pre', 'section', 'summary', 'ul']);
+const SELECTOR = [...BLOQUES, 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table'].join(',');
+
 const collapse = (t) => (t || '').replace(/\s+/g, ' ').trim();
 
 module.exports = {
@@ -19,7 +24,7 @@ module.exports = {
 
   async extract(data, filename) {
     const $ = cheerio.load(decodeText(data));
-    $('script, style, noscript, nav, iframe').remove();
+    $('script, style, noscript, nav, iframe, template, svg, select, textarea, button').remove();
 
     let title = collapse($('title').first().text()) || collapse($('h1').first().text());
     if (!title) title = path.basename(filename, path.extname(filename));
@@ -28,37 +33,71 @@ module.exports = {
     const sections = [];
     let current = rootSection;
 
-    $('body').find('h1, h2, h3, h4, p, li, pre, blockquote, table').each((_, el) => {
-      const $el = $(el);
-      const tag = el.tagName.toLowerCase();
-      if (/^h[1-4]$/.test(tag)) {
-        const level = Number(tag[1]);
-        current = makeSection({ title: collapse($el.text()), level });
-        sections.push(current);
-        return;
-      }
-      if (tag === 'table') {
-        if ($el.parents('table').length) return; // tablas anidadas: solo la externa
-        const headers = $el.find('tr').first().find('th').map((_, c) => collapse($(c).text())).get();
-        const rows = [];
-        $el.find('tr').each((i, tr) => {
-          const cells = $(tr).find('td').map((_, c) => collapse($(c).text())).get();
-          if (cells.length) rows.push(cells);
-        });
-        if (headers.length || rows.length) current.tables.push(makeTable({ headers, rows }));
-        return;
-      }
-      // Lo que vive dentro de una tabla ya salió en la tabla: volver a emitirlo
-      // como párrafo duplica el contenido de cada celda.
-      if ($el.parents('table').length) return;
-      const text = collapse($el.text());
+    /* Se recorre el árbol y cada texto sale UNA vez. Antes se buscaban p, li,
+       pre y compañía por todo el documento: lo escrito en un div, un h5 o un dl
+       no salía nunca, y un <li><p>…</p></li> salía dos veces. */
+    let renglon = '';
+    let vineta = '';
+    const cortar = () => {
+      const text = collapse(renglon);
+      renglon = '';
       if (!text) return;
-      current.paragraphs.push(tag === 'li' ? `• ${text}` : text);
-    });
+      current.paragraphs.push(vineta + text);
+      vineta = '';
+    };
+    const tabla = ($el) => {
+      const headers = [];
+      const rows = [];
+      // Las filas de una tabla anidada ya van en el texto de su celda.
+      const filas = $el.find('tr').filter((_, tr) => $(tr).closest('table').is($el));
+      filas.each((i, tr) => {
+        const $celdas = $(tr).children('th, td');
+        const celdas = $celdas.map((_, c) => collapse($(c).text())).get();
+        if (!celdas.length) return;
+        if (i === 0 && !$celdas.filter('td').length) headers.push(...celdas);
+        else rows.push(celdas);
+      });
+      if (headers.length || rows.length) current.tables.push(makeTable({ headers, rows }));
+    };
+    const recorrer = (nodo) => {
+      for (const el of nodo.childNodes || []) {
+        if (el.type === 'text') { renglon += el.data; continue; }
+        if (el.type !== 'tag') continue;
+        const $el = $(el);
+        const tag = el.tagName.toLowerCase();
+        if (/^h[1-6]$/.test(tag)) {
+          cortar();
+          const title = collapse($el.text());
+          if (!title) continue;
+          current = makeSection({ title, level: Number(tag[1]) });
+          sections.push(current);
+        } else if (tag === 'table') {
+          cortar();
+          tabla($el);
+        } else if (tag === 'br') {
+          renglon += ' ';
+        } else if (BLOQUES.has(tag)) {
+          cortar();
+          if (tag === 'li') vineta = '• ';
+          recorrer(el);
+          cortar();
+          if (tag === 'li') vineta = '';
+        } else if ($el.find(SELECTOR).length) {
+          recorrer(el);   // un <a> o un <span> que envuelve bloques
+        } else {
+          renglon += $el.text();
+        }
+      }
+    };
+    recorrer($('body').get(0) || $.root().get(0));
+    cortar();
 
     const finalSections = [];
     if (rootSection.paragraphs.length || rootSection.tables.length) finalSections.push(rootSection);
     finalSections.push(...sections.filter((s) => s.title || s.paragraphs.length || s.tables.length));
+
+    // Una página sin texto no es una conversión que salió bien.
+    if (!finalSections.length) throw new Error('No tiene texto para convertir.');
 
     return makeDocument({
       title,

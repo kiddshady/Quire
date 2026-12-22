@@ -111,12 +111,35 @@ function sanitizedHtml($, $root, baseDir) {
   return (root.html() || '').trim();
 }
 
+/**
+ * El texto de una respuesta, con las imágenes nombradas por su alt: una
+ * estructura química o una fórmula suele ser la opción entera, y quedaba vacía.
+ */
+function textoConImagenes($, $el) {
+  if (!$el.find('img').length) return textOf($el);
+  const $c = $el.clone();
+  $c.find('img').each((_, img) => {
+    const alt = ($(img).attr('alt') || '').trim();
+    $(img).replaceWith($('<span>').text(alt ? ` [imagen: ${alt}] ` : ' [imagen] '));
+  });
+  return textOf($c);
+}
+
+/** Su HTML limpio, solo si trae algo que el texto pierde: imagen, sub o superíndice. */
+function htmlSiHaceFalta($, $el, baseDir) {
+  if (!$el.find('img, sub, sup').length) return '';
+  const $c = $el.clone();
+  $c.find('.answernumber').remove();
+  const html = sanitizedHtml($, $c.contents().wrapAll('<div></div>').parent(), baseDir);
+  return /<(img|sub|sup)\b/i.test(html) ? html : '';
+}
+
 function qtypeOf(classes) {
   const known = ['multichoice', 'truefalse', 'match', 'shortanswer', 'numerical', 'essay', 'multianswer', 'calculated', 'ddwtos', 'gapselect'];
   return known.find((k) => classes.includes(k)) || 'unknown';
 }
 
-function extractOptions($, $q) {
+function extractOptions($, $q, baseDir) {
   const options = [];
   $q.find('div.answer > div').each((_, row) => {
     const $row = $(row);
@@ -126,12 +149,13 @@ function extractOptions($, $q) {
     // multichoice: texto en div.flex-fill — truefalse: en <label>.
     let $body = $row.find('div.flex-fill').first();
     if (!$body.length) $body = $row.find('label').first();
-    let text = textOf($body);
+    let text = textoConImagenes($, $body);
     const num = textOf($num);
     if (num && text.startsWith(num)) text = text.slice(num.length).trim();
     options.push({
       num,
       text,
+      html: htmlSiHaceFalta($, $body, baseDir),
       checked: $inp.length ? $inp.attr('checked') !== undefined : false,
       correct: classes.includes('correct'),
       incorrect: classes.includes('incorrect'),
@@ -141,11 +165,12 @@ function extractOptions($, $q) {
 }
 
 /** Preguntas de emparejamiento: tabla .answer con select por fila. */
-function extractMatches($, $q) {
+function extractMatches($, $q, baseDir) {
   const pairs = [];
   $q.find('table.answer tr').each((_, tr) => {
     const $tr = $(tr);
-    const stem = textOf($tr.find('td.text').first());
+    const $stem = $tr.find('td.text').first();
+    const stem = textoConImagenes($, $stem);
     if (!stem) return;
     const $sel = $tr.find('select').first();
     let answer = '';
@@ -160,6 +185,7 @@ function extractMatches($, $q) {
     const cellClasses = ($tr.find('td.control').attr('class') || '').split(/\s+/);
     pairs.push({
       stem,
+      stemHtml: htmlSiHaceFalta($, $stem, baseDir),
       answer,
       correct: trClasses.includes('correct') || cellClasses.includes('correct'),
       incorrect: trClasses.includes('incorrect') || cellClasses.includes('incorrect'),
@@ -210,11 +236,11 @@ function extractQuestions($, baseDir) {
     };
 
     if (type === 'match') {
-      question.matches = extractMatches($, $q);
+      question.matches = extractMatches($, $q, baseDir);
     } else if (type === 'shortanswer' || type === 'numerical' || type === 'calculated') {
       question.typed = extractTyped($, $q);
     } else {
-      question.options = extractOptions($, $q);
+      question.options = extractOptions($, $q, baseDir);
       if (!question.options.length) {
         // Tipo desconocido / essay: rescatamos el texto del bloque de respuesta.
         question.responseText = textOf($q.find('div.answer').first()) ||

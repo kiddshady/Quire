@@ -514,6 +514,45 @@ process.on('exit', (codigo) => {
     ok(!pasa(v.url), 'terminada la impresión, ni su propio .html pasa');
   }
 
+  {
+    /* «Quitar encabezados y pies» no puede llevarse los datos de una tabla. */
+    const { removeRepeatedLines } = require('../src/motor/cleaners.cjs');
+    const hojas = [['12 34', '0 0'], ['56 78', '0 0'], ['90 11', '0 0'], ['22 33', '0 0']]
+      .map((filas, i) => ['Farmacología 2023', ...filas, `dato ${[7, 3, 9, 2][i]}`, `Página ${i + 5} de 40`, String(i + 1)]);
+    const limpias = removeRepeatedLines(hojas);
+    ok(limpias.every((p, i) => JSON.stringify(p) === JSON.stringify(hojas[i].slice(1, 4))), `quedan las filas de números y se van el encabezado y la paginación (${JSON.stringify(limpias)})`);
+  }
+  {
+    /* Una respuesta que es una imagen no puede salir vacía. */
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    fs.writeFileSync(path.join(carpeta, 'b.png'), png);
+    const htm = `<html><body><div class="que multichoice correct"><span class="qno">1</span><div class="qtext"><p>¿Cuál?</p></div>
+      <div class="answer"><div class="r0 correct"><input type="radio" checked><div class="flex-fill"><span class="answernumber">a. </span><p><img src="b.png" alt="benceno"></p></div></div>
+      <div class="r1"><input type="radio"><div class="flex-fill"><span class="answernumber">b. </span><p>agua</p></div></div></div></div></body></html>`;
+    const archivo = path.join(carpeta, 'opciones.htm');
+    fs.writeFileSync(archivo, htm);
+    let html = '';
+    await motor.pipeline.convertBatch({ files: [archivo], outputs: ['pdf', 'markdown'], options: { destino: { modo: 'junto' } }, htmlToPdf: async (h) => { html = h; return Buffer.from('%PDF'); } });
+    const opciones = html.split('class="opt').slice(1);
+    ok(/<img[^>]+src="data:image\/png/.test(opciones[0] || '') && !/a\.\s*a\./.test(opciones[0]), `la imagen de la opción llega al PDF (${(opciones[0] || '').slice(0, 160)})`);
+    ok(/agua/.test(opciones[1] || ''), 'y la opción de texto sigue igual');
+    ok(/\[imagen: benceno\]/.test(fs.readFileSync(path.join(carpeta, 'opciones.md'), 'utf8')), 'en Markdown se nombra por su alt');
+  }
+  {
+    /* El HTML genérico: cada texto sale una vez, esté en la etiqueta que esté. */
+    const html = require('../src/motor/converters/html.cjs');
+    const d = await html.extract(Buffer.from(`<html><head><title>T</title></head><body>suelto<div>en un div <b>negrita</b></div>
+      <h5>Chico</h5><ul><li><p>uno</p></li><li>dos<ul><li>tres</li></ul></li></ul><blockquote><p>cita</p></blockquote>
+      <dl><dt>termino</dt><dd>definición</dd></dl><table><tr><th>A</th><th>B</th></tr><tr><th>fila</th><td>1</td></tr></table></body></html>`), 'x.html');
+    const parrafos = d.sections.flatMap((s) => s.paragraphs);
+    ok(JSON.stringify(parrafos) === JSON.stringify(['suelto', 'en un div negrita', '• uno', '• dos', '• tres', 'cita', 'termino', 'definición']), `el texto sale entero y sin repetirse (${JSON.stringify(parrafos)})`);
+    ok(d.sections.some((s) => s.title === 'Chico'), 'un h5 también es un título');
+    const t = d.sections.flatMap((s) => s.tables)[0];
+    ok(JSON.stringify([t.headers, t.rows]) === JSON.stringify([['A', 'B'], [['fila', '1']]]), `la tabla conserva el rótulo de cada fila (${JSON.stringify(t)})`);
+    const vacia = await html.extract(Buffer.from('<html><body><script>1</script></body></html>'), 'v.html').then(() => null, (e) => e);
+    ok(/No tiene texto/.test(vacia?.message || ''), 'una página sin texto da error en vez de un archivo vacío');
+  }
+
   fs.rmSync(carpeta, { recursive: true, force: true });
   llegoAlFinal = true;
   console.log(`motor: ${pasadas} aserciones OK`);

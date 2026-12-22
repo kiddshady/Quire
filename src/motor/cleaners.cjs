@@ -42,8 +42,12 @@ function dedent(text) {
 
 /**
  * Detecta y elimina líneas repetidas entre páginas (headers/footers de PDF).
- * Una línea que aparece (normalizando dígitos) en ≥3 páginas y en ≥30% del
- * total se considera mobiliario de página, no contenido.
+ * Una línea que aparece IGUAL en ≥3 páginas y en ≥30% del total se considera
+ * mobiliario de página, no contenido. Si lo que cambia son los números
+ * («Página 3 de 40», «12»), tiene que ser el número de página de verdad: el
+ * que avanza de a uno con las hojas. Con igualar todos los números alcanzaba
+ * para que las filas de una tabla de valores («12 34», «56 78») parecieran la
+ * misma línea repetida, y se borraban enteras.
  *
  * El tope de largo existe para no confundir un párrafo con un footer, pero
  * tiene que dar lugar a los avisos de copyright completos: el del Goodman &
@@ -56,21 +60,27 @@ function dedent(text) {
 const MAX_FURNITURE_LEN = 200;
 
 function removeRepeatedLines(pages) {
-  const norm = (l) => l.trim().replace(/\d+/g, '#');
+  /* Las claves de una línea: ella misma, y una por cada número que tenga, con
+     lo que ese número le lleva a la hoja («#1+4|Página # de #»). Un número de
+     página da la misma clave en todas; un dato de una tabla, no. */
+  const claves = (line, i) => {
+    const l = line.trim();
+    if (!l || l.length > MAX_FURNITURE_LEN) return [];
+    const numeros = l.match(/\d+/g) || [];
+    const forma = l.replace(/\d+/g, '#');
+    const out = numeros.map((n, k) => `#${k}+${Number(n) - i}|${forma}`);
+    // Solo números iguales en varias hojas («0 0») son datos, no un pie.
+    if (!numeros.length || /\p{L}/u.test(l)) out.push(`=${l}`);
+    return out;
+  };
   const counts = new Map();
-  for (const page of pages) {
-    const seen = new Set();
-    for (const line of page) {
-      const n = norm(line);
-      if (!n || n.length > MAX_FURNITURE_LEN || seen.has(n)) continue;
-      seen.add(n);
-      counts.set(n, (counts.get(n) || 0) + 1);
-    }
-  }
+  pages.forEach((page, i) => {
+    for (const k of new Set(page.flatMap((l) => claves(l, i)))) counts.set(k, (counts.get(k) || 0) + 1);
+  });
   const minPages = Math.max(3, Math.ceil(pages.length * 0.3));
-  const furniture = new Set([...counts].filter(([, c]) => c >= minPages).map(([n]) => n));
+  const furniture = new Set([...counts].filter(([, c]) => c >= minPages).map(([k]) => k));
   if (!furniture.size) return pages;
-  return pages.map((page) => page.filter((l) => !furniture.has(norm(l))));
+  return pages.map((page, i) => page.filter((l) => !claves(l, i).some((k) => furniture.has(k))));
 }
 
 /**

@@ -47,6 +47,8 @@ const QUIZ_CSS = `
   .opt { padding: 4pt 9pt; border-radius: 3pt; margin-bottom: 2pt; break-inside: avoid; }
   .opt.ok  { background: #eef9f0; }
   .opt.bad { background: #fdeeee; }
+  .opt p { display: inline; margin: 0; }
+  .opt img, .match img { max-width: 100%; vertical-align: middle; }
   .opt .tag { display: block; font-size: 8pt; font-weight: 700; margin-top: 1pt; }
   .opt .tag.ok  { color: #1f7a3d; }
   .opt .tag.bad { color: #b32525; }
@@ -110,14 +112,14 @@ function optionHtml(o) {
   if (o.correct && o.checked) tag = '<span class="tag ok">✓ Correcta — tu respuesta</span>';
   else if (o.correct) tag = '<span class="tag ok">✓ Correcta</span>';
   else if (chosenWrong) tag = '<span class="tag bad">✗ Tu respuesta (incorrecta)</span>';
-  const label = `${o.num ? esc(o.num) + ' ' : ''}${esc(o.text)}`;
+  const label = `${o.num ? esc(o.num) + ' ' : ''}${o.html || esc(o.text)}`;
   return `<div class="opt${cls}">${label}${tag}</div>`;
 }
 
 function matchHtml(pairs) {
   const rows = pairs.map((m) => {
     const mark = m.correct ? '<span class="mk-ok"> ✓</span>' : m.incorrect ? '<span class="mk-bad"> ✗</span>' : '';
-    return `<tr><td class="st">${esc(m.stem)}</td><td>${esc(m.answer)}${mark}</td></tr>`;
+    return `<tr><td class="st">${m.stemHtml || esc(m.stem)}</td><td>${esc(m.answer)}${mark}</td></tr>`;
   });
   return `<table class="match">${rows.join('')}</table>`;
 }
