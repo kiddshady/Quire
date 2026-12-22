@@ -54,6 +54,19 @@ try { await escritura; } catch (err) { sobrevivio = false; console.log('    →'
 ok('la escritura sobrevive al bloqueo', sobrevivio);
 ok('y el valor nuevo quedó', JSON.parse(fs.readFileSync(lockFile, 'utf8')).v === 99);
 
+console.log('\n2b. Bloqueo de lectura: tomado no es lo mismo que vacío');
+{
+  const fsp = fs.promises;
+  const leer = fsp.readFile;
+  const tomado = (veces) => { let n = 0; fsp.readFile = (...a) => (n++ < veces
+    ? Promise.reject(Object.assign(new Error('EBUSY'), { code: 'EBUSY' })) : leer.apply(fsp, a)); };
+  tomado(2);
+  ok('si se suelta, la lectura sale bien', (await store.readJSON(lockFile, null).catch((e) => e.code))?.v === 99);
+  tomado(99);
+  ok('si no se suelta, tira: no contesta que no hay nada', await store.readJSON(lockFile, null).then(() => false, (e) => e.code === 'EBUSY'));
+  fsp.readFile = leer;
+}
+
 console.log('\n3. Un JSON corrupto no borra los datos');
 const roto = path.join(DIR, 'roto.json');
 fs.writeFileSync(roto, '{ esto no es json');

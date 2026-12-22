@@ -69,8 +69,13 @@ app.whenReady().then(async () => {
         d.escritos.push(foto);
         return Promise.resolve({ ok: true });
       },
-      get: async () => null,
-      remove: async () => {},
+      get: async () => {
+        const d = window.__disco;
+        d.lecturas = (d.lecturas || 0) + 1;
+        if (d.lectura === 'tomado') throw new Error('EBUSY: tomado');
+        return d.guardado ? JSON.parse(JSON.stringify(d.guardado)) : null;
+      },
+      remove: async () => { window.__disco.borrados = (window.__disco.borrados || 0) + 1; },
       list: async () => [],
     }) };
 
@@ -616,6 +621,53 @@ app.whenReady().then(async () => {
       window.__disco.modo = 'ok';
     }
 
+    // ── Lo guardado existe pero no se puede leer: un trazo nuevo no lo pisa
+    {
+      const d = window.__disco;
+      const viejo = (id) => ({ id, herramienta: 'pluma', color: '#000', ancho: 2, puntos: [[0, 0, 1], [10, 0, 1]] });
+      const nuevo = (capa) => capa.agregar(1, { herramienta: 'pluma', color: '#000', ancho: 2, puntos: [[0, 50, 1], [10, 50, 1]] });
+      d.guardado = { id: 'x', paginas: { 1: [viejo('s1'), viejo('s2')], 4: [viejo('s3')] } };
+      const abrir = async (n) => {
+        const c = await CapaDeTinta.cargar({ ruta: 'C:/x/l' + n + '.pdf', nombre: 'l.pdf', tamano: n });
+        c.esperaGuardado = 1e9;
+        return c;
+      };
+      d.escritos.length = 0; d.borrados = 0; d.lectura = 'tomado';
+      const capa = await abrir(1);
+      const llegaron = [];
+      capa.onRecuperada = (m) => llegaron.push([...m.keys()].join());
+      const n = nuevo(capa);
+      const tiro = await capa.guardar().then(() => false, () => true);
+      const r = { sinLeer: capa.sinLeer, tiro, escritos: d.escritos.length, sucia: capa.sucia };
+      d.lectura = 'ok';
+      await Promise.all([capa.guardar(), capa.guardar()]);
+      const ultimo = d.escritos.at(-1);
+      r.junto = ultimo?.paginas[1]?.map((t) => t.id === n.id ? 'nuevo' : t.id).join();
+      r.otra = ultimo?.paginas[4]?.length;
+      r.llegaron = llegaron.join('|');
+      r.unicos = new Set(capa.trazos(1).map((t) => t.id)).size;
+      capa.deshacer();
+      r.trasDeshacer = capa.trazos(1).map((t) => t.id).join();
+
+      // Borrar todo sin haber leído saca lo de pantalla, no lo del disco.
+      d.lectura = 'tomado';
+      const b = await abrir(2);
+      nuevo(b);
+      await b.borrarTodo();
+      r.borro = d.borrados;
+      // Y sin tocar nada, se recupera sola: el reloj vuelve a leer.
+      clearTimeout(b._relectura);
+      const real = window.setTimeout;
+      window.setTimeout = (fn, ms, ...a) => real(fn, ms === 3000 ? 20 : ms, ...a);
+      const s = await abrir(3);
+      window.setTimeout = real;
+      d.lectura = 'ok';
+      await esperar(200);
+      r.sola = s.sinLeer === false && s.trazos(4).length === 1 && !s.sucia;
+      salida.sinLeer = r;
+      d.guardado = null; d.lectura = 'ok';
+    }
+
     // ── tinta-12: deshacer y rehacer dicen en qué página fue
     {
       const capa = new CapaDeTinta({ ruta: 'C:/x/d.pdf', nombre: 'd.pdf', tamano: 1 });
@@ -1015,6 +1067,13 @@ app.whenReady().then(async () => {
     ok('uno solo mientras siga fallando', fa.segundoFallo === 1, JSON.stringify(fa));
     ok('y después de escribir bien, un fallo nuevo vuelve a avisar', fa.suciaTrasEscribir === false && fa.vuelveAFallar === 2,
       JSON.stringify(fa));
+    const sl = e.sinLeer;
+    ok('si lo guardado no se puede leer, no se escribe encima', sl.sinLeer && sl.tiro && sl.escritos === 0 && sl.sucia, JSON.stringify(sl));
+    ok('al poder leerse se juntan: lo de antes debajo, lo nuevo arriba', sl.junto === 's1,s2,nuevo' && sl.otra === 1 && sl.unicos === 3, JSON.stringify(sl));
+    ok('se leyó una sola vez y avisó con las páginas', sl.llegaron === '1,4', JSON.stringify(sl));
+    ok('deshacer después saca solo lo nuevo', sl.trasDeshacer === 's1,s2', JSON.stringify(sl));
+    ok('borrar todo sin haber leído no borra el archivo', sl.borro === 0, JSON.stringify(sl));
+    ok('y sin tocar nada se recupera sola', sl.sola === true, JSON.stringify(sl));
     const de = e.deshacer;
     ok('deshacer() y rehacer() devuelven la operación, con su página', de.pagina === 3 && de.rehacer === 3 && de.nada === false,
       JSON.stringify(de));
@@ -1095,7 +1154,7 @@ app.whenReady().then(async () => {
      fallos: los dos de la prueba son esperados, y cualquier otro cuenta. */
   const esperados = errores.filter((x) => x.includes('[tinta] no se pudo guardar'));
   ok('el fallo del disco queda en la consola, una vez por racha', esperados.length === 2, `${esperados.length}`);
-  errores.splice(0, errores.length, ...errores.filter((x) => !x.includes('[tinta] no se pudo guardar')));
+  errores.splice(0, errores.length, ...errores.filter((x) => !/\[tinta\] no se pudo (guardar|leer)/.test(x)));
 
   console.log(`\n----- errores de consola: ${errores.length} -----`);
   for (const e of errores) console.log('  ! ' + e);

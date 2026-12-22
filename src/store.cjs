@@ -131,19 +131,28 @@ async function ensureDirs(...extra) {
 }
 
 async function readJSON(file, fallback = null) {
-  try {
-    return JSON.parse(await fsp.readFile(file, 'utf8'));
-  } catch (err) {
-    if (err.code === 'ENOENT') return fallback;
-    // Un JSON corrupto no puede hacer desaparecer los datos en silencio: se
-    // aparta con marca de tiempo (queda para recuperar a mano) y se sigue.
-    if (err instanceof SyntaxError) {
-      const dead = `${file}.corrupto-${Date.now()}`;
-      await fsp.rename(file, dead).catch(() => {});
-      console.error(`[store] ${path.basename(file)} ilegible → ${path.basename(dead)}`);
-      return fallback;
+  for (let i = 0; ; i++) {
+    try {
+      return JSON.parse(await fsp.readFile(file, 'utf8'));
+    } catch (err) {
+      if (err.code === 'ENOENT') return fallback;
+      // Un JSON corrupto no puede hacer desaparecer los datos en silencio: se
+      // aparta con marca de tiempo (queda para recuperar a mano) y se sigue.
+      if (err instanceof SyntaxError) {
+        const dead = `${file}.corrupto-${Date.now()}`;
+        await fsp.rename(file, dead).catch(() => {});
+        console.error(`[store] ${path.basename(file)} ilegible → ${path.basename(dead)}`);
+        return fallback;
+      }
+      /* Tomado por un instante (trampa 3): se reintenta. Si no se suelta, el
+         error sube: quien lee no puede confundirlo con «no hay nada», que lo
+         llevaría a escribir un archivo vacío encima de los datos. */
+      if (TRANSIENT.has(err.code) && i < 4) {
+        await new Promise((r) => setTimeout(r, 30 * 2 ** i));   // 30, 60, 120, 240 ms
+        continue;
+      }
+      throw err;
     }
-    throw err;
   }
 }
 

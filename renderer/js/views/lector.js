@@ -2737,12 +2737,14 @@ export function viewLector() {
      el estado lo emite menos; esto lo cuida de este lado igual. */
   const docPintado = S.doc;
   const cargandoPintado = S.cargando > 0;
-  Router.onLeave(alCambiar((que) => {
+  Router.onLeave(alCambiar((que, dato) => {
     if (que === 'documento' && S.doc !== docPintado) { reiniciarBusqueda(); Router.refresh(); }
     /* Sin documento, el lector dice «Abriendo…» mientras algo se abre, en vez
        de «No hay ningún PDF abierto» con su botón (shell-05). */
     else if (que === 'cargando' && !S.doc && (S.cargando > 0) !== cargandoPintado) Router.refresh();
     else if (que === 'tinta' && V.tintaActiva) actualizarBarraTinta();
+    // Lo guardado se pudo leer recién ahora: las hojas a la vista se ponen al día.
+    else if (que === 'tinta-recuperada') for (const [n, ed] of V.editores) ed.fundir({ entran: dato?.get(n) || [] });
   }));
 
 

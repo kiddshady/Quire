@@ -116,6 +116,15 @@ export class CapaDeTinta {
     /* Si el último guardado programado falló. Mientras siga fallando se avisa
        UNA vez, no con cada trazo (tinta-28). */
     this._fallando = false;
+    /* Lo guardado existe pero no se pudo LEER. No es lo mismo que «no hay
+       tinta»: mientras valga, guardar() no escribe, porque escribir ahora
+       reemplazaría todo lo anotado antes por lo poco que hay en pantalla. */
+    this.sinLeer = false;
+    this.esperaRelectura = 3000;
+    this._relectura = null;
+    this._leyendo = null;
+    /** Avisa que lo guardado llegó tarde, con los trazos por página: hay que redibujar las hojas. */
+    this.onRecuperada = null;
   }
 
   trazos(pagina) { return this.paginas.get(pagina) || []; }
@@ -326,6 +335,8 @@ export class CapaDeTinta {
 
   async guardar() {
     if (!this.sucia) return;
+    // Primero lo de antes. Si sigue sin poder leerse, esto tira y no se escribe.
+    if (this.sinLeer) await this.#recuperar();
     /* La foto de los trazos se saca acá, antes del await. Si mientras se
        escribe entra otro trazo, la versión sube y `sucia` tiene que quedar en
        true: si no, el guardado que ese trazo programó encontraba !sucia y no
@@ -351,24 +362,65 @@ export class CapaDeTinta {
 
   static async cargar(doc) {
     const capa = new CapaDeTinta(doc);
-    const guardado = await api.col('tinta').get(capa.id).catch(() => null);
-    if (guardado?.paginas) {
-      for (const [n, lista] of Object.entries(guardado.paginas)) {
-        capa.paginas.set(Number(n), lista);
-        for (const t of lista) {
-          /* Seguir la numeración para que un id nuevo no pise uno guardado. El
-             origen de un pedazo también cuenta: si su trazo original ya no
-             está, un id nuevo igual a ese origen sumaría el trazo nuevo a los
-             pedazos viejos en contarTrazos(). */
-          for (const id of [t.id, t.origen]) {
-            const n2 = parseInt(String(id ?? '').slice(1), 10);
-            if (Number.isFinite(n2) && n2 > capa._contador) capa._contador = n2;
-          }
+    try {
+      await capa.#leer();
+    } catch (err) {
+      /* Antes esto se tomaba por «no hay tinta»: la hoja aparecía limpia y el
+         primer trazo pisaba en el disco todo lo anotado. */
+      console.error('[tinta] no se pudo leer', doc?.nombre, err?.message);
+      capa.sinLeer = true;
+      /* Los ids guardados no se conocen todavía: se numera desde la hora, que
+         queda muy por encima, y al juntar las dos listas no se repite ninguno. */
+      capa._contador = Date.now();
+      Toast.error('No se pudo leer la tinta guardada',
+        `Lo que anotaste antes en ${doc?.nombre || 'este documento'} sigue en el disco, pero ahora no se puede abrir. Se vuelve a intentar solo.`);
+      capa.#programarRelectura();
+    }
+    return capa;
+  }
+
+  /** Trae lo guardado y lo pone DEBAJO de lo que haya en pantalla. Devuelve
+      los trazos por página. Tira si no se puede leer. */
+  async #leer() {
+    const guardado = await api.col('tinta').get(this.id);
+    const entradas = Object.entries(guardado?.paginas || {});
+    // Se revisa todo antes de tocar nada: o entra entero o no entra.
+    for (const [, lista] of entradas) if (!Array.isArray(lista)) throw new Error('la tinta guardada no tiene la forma esperada');
+    for (const [n, lista] of entradas) {
+      this.paginas.set(Number(n), [...lista, ...this.trazos(Number(n))]);
+      for (const t of lista) {
+        /* Seguir la numeración para que un id nuevo no pise uno guardado. El
+           origen de un pedazo también cuenta: si su trazo original ya no
+           está, un id nuevo igual a ese origen sumaría el trazo nuevo a los
+           pedazos viejos en contarTrazos(). */
+        for (const id of [t.id, t.origen]) {
+          const n2 = parseInt(String(id ?? '').slice(1), 10);
+          if (Number.isFinite(n2) && n2 > this._contador) this._contador = n2;
         }
       }
     }
-    capa.sucia = false;
-    return capa;
+    return new Map(entradas.map(([n, lista]) => [Number(n), lista]));
+  }
+
+  /* Un solo intento a la vez: el reloj y un guardado pueden pedirlo juntos, y
+     leer dos veces metería los trazos guardados por duplicado. */
+  #recuperar() {
+    this._leyendo ??= this.#leer().then((llegaron) => {
+      this.sinLeer = false;
+      clearTimeout(this._relectura);
+      this.version++;               // lo aplanado que hubiera en caché ya no vale
+      this.onRecuperada?.(llegaron);
+      this.onCambio?.();
+    }).finally(() => { this._leyendo = null; });
+    return this._leyendo;
+  }
+
+  #programarRelectura(quedan = 20) {
+    clearTimeout(this._relectura);
+    this._relectura = setTimeout(() => {
+      if (!this.sinLeer) return;
+      this.#recuperar().catch(() => { if (quedan > 1) this.#programarRelectura(quedan - 1); });
+    }, this.esperaRelectura);
   }
 
   async borrarTodo() {
@@ -376,6 +428,9 @@ export class CapaDeTinta {
     this.historial.length = 0;
     this.deshechos.length = 0;
     this.sucia = false;
+    /* Con lo guardado sin leer, el cartel contó solo lo que está en pantalla:
+       se borra eso. Lo del disco no se toca, porque nadie lo vio. */
+    if (this.sinLeer) { this.onCambio?.(); return; }
     await api.col('tinta').remove(this.id).catch(() => {});
     this.onCambio?.();
   }

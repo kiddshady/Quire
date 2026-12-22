@@ -117,9 +117,9 @@ export function alCambiar(fn) {
   return () => oyentes.delete(fn);
 }
 
-export function emitir(que = 'todo') {
+export function emitir(que = 'todo', dato) {
   for (const fn of [...oyentes]) {
-    try { fn(que); } catch (err) { console.error('[estado] oyente:', err); }
+    try { fn(que, dato); } catch (err) { console.error('[estado] oyente:', err); }
   }
 }
 
@@ -299,11 +299,10 @@ async function abrirUna(archivo, activarla, posicion) {
     p.metadatos = await doc.metadatos();
     /* La tinta se busca por un hash de la ruta y el tamaño: reabrir el mismo
        PDF trae de vuelta lo anotado, sin que el archivo haya cambiado nunca. */
-    p.tinta = await CapaDeTinta.cargar(doc).catch((err) => {
-      console.error('[tinta] no se pudo cargar:', err.message);
-      return new CapaDeTinta(doc);
-    });
+    // Si no se puede leer, cargar() no tira: vuelve marcada y no deja pisar lo guardado.
+    p.tinta = await CapaDeTinta.cargar(doc);
     p.tinta.onCambio = () => emitir('tinta');
+    p.tinta.onRecuperada = (llegaron) => { if (S.tinta === p.tinta) emitir('tinta-recuperada', llegaron); };
 
     /* Donde se pidió, recortado a los bordes. Si entra delante de la activa,
        la activa sigue siendo la MISMA pestaña: se la vuelve a buscar. */
