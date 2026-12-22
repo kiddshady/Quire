@@ -230,7 +230,12 @@ app.whenReady().then(async () => {
     ok('la siguiente tecla la prende sin avanzar', !e.negro && e.n === 3, JSON.stringify(e));
     await tecla('.');
     ok('el punto también apaga', (await estado()).negro);
-    await tecla('.');
+    await tecla('2');
+    await tecla('Return');
+    ok('elegir una con la pantalla en negro te lleva a esa', !(await estado()).negro && await enDiapositiva(2), JSON.stringify(await estado()));
+    await tecla('3');
+    await tecla('Return');
+    await enDiapositiva(3);
   });
 
   await bloque('el láser', async () => {

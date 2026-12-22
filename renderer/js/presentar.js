@@ -236,6 +236,7 @@ class Escenario {
       <div class="qr-esc__laminas"></div>
       ${tinta ? '<canvas class="qr-esc__tinta"></canvas><div class="qr-esc__laser"></div>' : ''}
       <div class="qr-esc__fin">${siguiente ? 'Fin' : 'Fin de la presentación'}</div>
+      <div class="qr-esc__falla">Esta diapositiva no se pudo dibujar</div>
       <div class="qr-esc__negro"></div>`;
     this.capa = raiz.querySelector('.qr-esc__laminas');
     this.tinta = raiz.querySelector('.qr-esc__tinta');
@@ -272,10 +273,12 @@ class Escenario {
     let lienzo = null;
     let m = null;
     if (hay && w > 1 && h > 1) {
+      const pedir = () => Promise.all([lamina(n, w, h, dpr), medidaPt(n)]);
       try {
-        [lienzo, m] = await Promise.all([lamina(n, w, h, dpr), medidaPt(n)]);
-      } catch {
+        [lienzo, m] = await pedir().catch(() => esperar(250).then(pedir));
+      } catch (err) {
         if (gen !== this.gen || !P.activa) return;
+        console.error('[presentar] no se pudo dibujar la diapositiva', n, err?.message);
       }
     }
     if (gen !== this.gen || !P.activa) return;
@@ -298,6 +301,9 @@ class Escenario {
     this.capa.prepend(nuevo);   // debajo de la vieja: la vieja es el calco
     this.actual = nuevo;
     this.raiz.classList.toggle('is-fin', n > P.doc.paginas);
+    /* Una que no se pudo dibujar queda en el color de fondo. La sala no tiene
+       por qué leer un error; el orador tiene que saber que no es el proyector. */
+    this.raiz.classList.toggle('is-fallida', hay && w > 1 && h > 1 && !lienzo);
     this.raiz.dataset.n = String(n);
     this.dibujarTinta();
     this.ponerLaser();
@@ -479,10 +485,11 @@ const escenarios = () => Object.values(P.esc).filter(Boolean);
 
 const ultima = () => P.doc.paginas + 1;   // la tarjeta del final
 
-function ir(n) {
+function ir(n, { salto = false } = {}) {
   n = Math.max(1, Math.min(ultima(), n));
-  // Con la pantalla en negro, la primera tecla la vuelve a prender y nada más.
-  if (P.negro) { ponerNegro(false); return; }
+  /* Con la pantalla en negro, avanzar o retroceder la vuelve a prender y nada
+     más. Elegir una (la grilla, su número, Inicio o Fin) sí te lleva. */
+  if (P.negro) { ponerNegro(false); if (!salto) return; }
   if (n === P.n) return;
   for (const e of escenarios()) e.congelarTinta?.();
   P.trazos = [];
@@ -762,6 +769,8 @@ function cablearPuntero(esc) {
       const q = esc.aDiapositiva(pt.x, pt.y);
       if (borrando) { if (q) borrarEn(q); return; }
       if (dibujando && q) {
+        // Cambió la diapositiva sin levantar el lápiz: en la nueva empieza otro trazo.
+        P.vivo ??= { puntos: [], ancho: anchoLapiz() / P.zoom.k, color: lapiz.color };
         P.vivo.puntos.push([q.x, q.y, pt.p]);
         dibujarTintaEnTodos();
         return;
@@ -869,8 +878,8 @@ const boton = (act, icono, tip, tecla, { toggle = false } = {}) =>
 
 function botonera() {
   return `
-    ${boton('anterior', 'chevronLeft', 'Anterior', '←')}
-    ${boton('siguiente', 'chevronRight', 'Siguiente', '→')}
+    ${boton('anterior', 'chevronLeft', 'Anterior', 'RePág')}
+    ${boton('siguiente', 'chevronRight', 'Siguiente', 'AvPág')}
     <div class="ox-vr"></div>
     ${boton('laser', 'laser', 'Puntero láser', 'L', { toggle: true })}
     <!-- El tamaño del láser, plegado igual que el color del lápiz: solo con
@@ -1109,7 +1118,7 @@ function cerrarGrilla({ ir: destino = null } = {}) {
   if (!el) return;
   P.grilla = null;
   exit(el, { fallback: 300 });
-  if (destino) ir(destino);
+  if (destino) ir(destino, { salto: true });
   P.raiz?.focus({ preventScroll: true });
 }
 
@@ -1158,7 +1167,7 @@ function tecla(e) {
   if (k === '-' || k === '_') { zoomPaso(-1); return; }
   if (k === '0' && e.ctrlKey) { zoomCien(); return; }
   if (/^[0-9]$/.test(k) && !e.ctrlKey) { if (P.digitos.length < 4) ponerSalto(P.digitos + k); return; }
-  if (k === 'Enter' && P.digitos) { const n = +P.digitos; ponerSalto(''); if (n) ir(n); return; }
+  if (k === 'Enter' && P.digitos) { const n = +P.digitos; ponerSalto(''); if (n) ir(n, { salto: true }); return; }
   if (k === 'Escape') {
     if (P.digitos) ponerSalto('');
     else if (P.zoomDestino > 1) zoomCien();
@@ -1169,8 +1178,8 @@ function tecla(e) {
   if (e.ctrlKey) return;
   if (SIGUIENTE.has(k)) { avanzar(); return; }
   if (ANTERIOR.has(k)) { retroceder(); return; }
-  if (k === 'Home') { ir(1); return; }
-  if (k === 'End') { ir(P.doc.paginas); return; }
+  if (k === 'Home') { ir(1, { salto: true }); return; }
+  if (k === 'End') { ir(P.doc.paginas, { salto: true }); return; }
   if (e.repeat) return;
   const l = k.toLowerCase();
   if (l === 'b' || k === '.') ponerNegro(!P.negro);
@@ -1386,6 +1395,7 @@ export async function terminar({ rapido = false } = {}) {
   // Como estaba: sin el anillo si se había llegado con el mouse (foco.js).
   devolverFoco(P.foco);
   P.foco = null;
+  window.dispatchEvent(new CustomEvent('quire:presentacion-fin'));
 }
 
 /* Para los tests: el estado sin tocar nada. */

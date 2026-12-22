@@ -113,6 +113,20 @@
 }
 .qr-esc.is-fin .qr-esc__fin { opacity: 1; }
 
+/* Solo en la vista del orador: en la sala queda el fondo y nada más. */
+.qr-esc__falla {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ox-text-2);
+  font: var(--ox-w-medium) var(--ox-fs-13) / 1.4 var(--ox-font);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ox-t-3) var(--ox-ease-both);
+}
+.qr-esc--orador.is-fallida .qr-esc__falla { opacity: 1; }
+
 .qr-esc__negro {
   position: absolute;
   inset: 0;

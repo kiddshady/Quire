@@ -25,6 +25,7 @@ import { Toast } from './overlays.js';
 import { exit, swap, deslizarAlto, deslizarAncho } from './motion.js';
 import { esc } from './ui.js';
 import { fmtBytes } from './format.js';
+import { presentando } from './presentar.js';
 
 const api = window.onyx;
 
@@ -502,6 +503,7 @@ export async function iniciar({ avisar = true } = {}) {
   el?.addEventListener('click', abrir);
 
   api.update.onCambio(aplicar);
+  window.addEventListener('quire:presentacion-fin', () => { if (enEspera) { const antes = enEspera; enEspera = null; aplicar(estado, antes); } });
   estado = await api.update.estado().catch(() => estado);
   pintarStatus();
 
@@ -512,12 +514,18 @@ export async function iniciar({ avisar = true } = {}) {
   setTimeout(() => api.update.buscar({ manual: false }).catch(() => {}), 4000);
 }
 
-function aplicar(nuevo) {
-  const antes = estado.fase;
+/* Mientras se presenta no se avisa nada: el cartel salía arriba de la
+   diapositiva, lo veía el público y Escape terminaba la presentación en vez de
+   cerrarlo. Se guarda la fase que había y se avisa al terminar. */
+let enEspera = null;
+
+function aplicar(nuevo, antes = estado.fase) {
   estado = nuevo || estado;
   pintarStatus();
   if (overlay) repintar();
   for (const cb of oyentes) { try { cb(estado); } catch { /* un oyente roto no frena a los otros */ } }
+
+  if (presentando()) { enEspera ??= antes; return; }
 
   // Terminó de bajar con el cartel cerrado: avisar sin robar el foco.
   if (estado.fase === 'listo' && antes === 'descargando' && !overlay) {
