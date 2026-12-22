@@ -148,7 +148,7 @@ async function readJSON(file, fallback = null) {
          error sube: quien lee no puede confundirlo con «no hay nada», que lo
          llevaría a escribir un archivo vacío encima de los datos. */
       if (TRANSIENT.has(err.code) && i < 4) {
-        await new Promise((r) => setTimeout(r, 30 * 2 ** i));   // 30, 60, 120, 240 ms
+        await sleep(30 * 2 ** i);   // 30, 60, 120, 240 ms
         continue;
       }
       throw err;
@@ -192,6 +192,7 @@ async function writeJSONNow(file, data) {
 }
 
 const TRANSIENT = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function renameWithRetry(tmp, file, intentos = 5) {
   for (let i = 0; ; i++) {
@@ -203,9 +204,31 @@ async function renameWithRetry(tmp, file, intentos = 5) {
         await fsp.unlink(tmp).catch(() => {});   // no dejar basura si no hay vuelta
         throw err;
       }
-      await new Promise((r) => setTimeout(r, 30 * 2 ** i));   // 30, 60, 120, 240 ms
+      await sleep(30 * 2 ** i);   // 30, 60, 120, 240 ms
     }
   }
+}
+
+/* Borrar va en la misma fila que guardar: un guardado que venía de antes no
+   puede revivir lo borrado. Que no exista ya es estar borrado; tomado por otro
+   proceso (trampa 3) se reintenta; y si no se suelta, el error SUBE. Tragarlo
+   hacía que la app dijera «borrado» y el ítem volviera al reiniciar. */
+function removeFile(file) {
+  const prev = writeQueues.get(file) || Promise.resolve();
+  const next = prev.catch(() => {}).then(async () => {
+    for (let i = 0; ; i++) {
+      try { await fsp.unlink(file); return; } catch (err) {
+        if (err.code === 'ENOENT') return;
+        if (i >= 4 || !TRANSIENT.has(err.code)) throw err;
+        await sleep(30 * 2 ** i);
+      }
+    }
+  });
+  writeQueues.set(file, next);
+  next.catch(() => {}).finally(() => {
+    if (writeQueues.get(file) === next) writeQueues.delete(file);
+  });
+  return next;
 }
 
 /* ── Identificadores ─────────────────────────────────────────────────────────
@@ -274,7 +297,7 @@ function doc(name, fallback = null) {
     file,
     read: () => readJSON(file, fallback),
     write: (data) => writeJSON(file, data),
-    remove: () => fsp.unlink(file).catch(() => {}),
+    remove: () => removeFile(file),
   };
 }
 
@@ -309,7 +332,7 @@ function collection(name) {
       return item;
     },
 
-    remove: (id) => fsp.unlink(fileOf(id)).catch(() => {}),
+    remove: (id) => removeFile(fileOf(id)),
 
     /** Id incremental legible (n-0001), derivado de lo que ya hay en disco. */
     async nextId(prefix = 'n') {
