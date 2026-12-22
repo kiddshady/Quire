@@ -381,8 +381,8 @@ export class CapaDeTinta {
 
   /** Trae lo guardado y lo pone DEBAJO de lo que haya en pantalla. Devuelve
       los trazos por página. Tira si no se puede leer. */
-  async #leer() {
-    const guardado = await api.col('tinta').get(this.id);
+  async #leer(desde = this.id) {
+    const guardado = await api.col('tinta').get(desde);
     const entradas = Object.entries(guardado?.paginas || {});
     // Se revisa todo antes de tocar nada: o entra entero o no entra.
     for (const [, lista] of entradas) if (!Array.isArray(lista)) throw new Error('la tinta guardada no tiene la forma esperada');
@@ -415,6 +415,27 @@ export class CapaDeTinta {
     return this._leyendo;
   }
 
+  /**
+   * La tinta de este mismo PDF cuando estaba en otra carpeta o tenía otro
+   * nombre, o null. El id sale de la ruta, así que moverlo lo abría limpio y lo
+   * anotado quedaba en el disco sin que nada lo buscara. Solo se busca si acá
+   * no hay nada anotado.
+   */
+  async mudada() {
+    if (!this.vacia || this.sinLeer || !this.doc.ruta || !this.doc.tamano) return null;
+    return api.docs.tintaMudada?.({ id: this.id, tamano: this.doc.tamano }) ?? null;
+  }
+
+  /** Trae la tinta de `id` y la guarda como propia. Lo viejo se borra recién
+      con lo nuevo en el disco. Devuelve los trazos por página. */
+  async traer(id) {
+    const llegaron = await this.#leer(id);
+    this.#marcar();
+    await this.guardar();
+    await api.col('tinta').remove(id).catch((err) => console.warn('[tinta] quedó la copia vieja', err?.message));
+    return llegaron;
+  }
+
   #programarRelectura(quedan = 20) {
     clearTimeout(this._relectura);
     this._relectura = setTimeout(() => {
@@ -423,15 +444,24 @@ export class CapaDeTinta {
     }, this.esperaRelectura);
   }
 
+  /** Tira si el archivo no se pudo borrar, y en ese caso no toca nada: antes
+      decía «Tinta borrada» igual, y al reabrir volvía toda. */
   async borrarTodo() {
+    clearTimeout(this._guardado);
+    /* Con lo guardado sin leer, el cartel contó solo lo que está en pantalla:
+       se borra eso. Lo del disco no se toca, porque nadie lo vio. */
+    if (!this.sinLeer) {
+      try {
+        await api.col('tinta').remove(this.id);
+      } catch (err) {
+        if (this.sucia) this.#programarGuardado();
+        throw err;
+      }
+    }
     this.paginas.clear();
     this.historial.length = 0;
     this.deshechos.length = 0;
     this.sucia = false;
-    /* Con lo guardado sin leer, el cartel contó solo lo que está en pantalla:
-       se borra eso. Lo del disco no se toca, porque nadie lo vio. */
-    if (this.sinLeer) { this.onCambio?.(); return; }
-    await api.col('tinta').remove(this.id).catch(() => {});
     this.onCambio?.();
   }
 }

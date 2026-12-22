@@ -21,7 +21,7 @@ import * as Actualizar from './actualizar.js';
 import {
   S, abrir, cerrar, activar, activarRelativa, mover, rutasAbiertas, posicionActiva,
   guardarTodo, cargarImpresoras, emitir, alCambiar, impresoraActual, MAX_PESTANAS,
-  estaAbierto, hayLugar, cambiosDePaginas, papelesDisponibles,
+  estaAbierto, hayLugar, cambiosDePaginas, papelesDisponibles, conTintaSinGuardar, confirmarSinTinta,
 } from './estado.js';
 import * as Pestanas from './pestanas.js';
 import { viewLector, atajosLector } from './views/lector.js';
@@ -802,8 +802,9 @@ function cablearShell() {
   let preguntandoCierre = false;
   let cerrandoApp = false;
   api?.win?.onAntesDeCerrar(async () => {
-    if (cerrandoApp) return;
+    // La pregunta va primero: también se puede estar preguntando a mitad del cierre.
     if (preguntandoCierre) { api.win.preguntandoAntesDeCerrar?.(); return; }
+    if (cerrandoApp) return;
     const pendientes = cambiosPendientes();
     // Ya se preguntó al pedir instalar la actualización (ver abajo).
     const yaDecidido = Date.now() < instalarDecididoHasta;
@@ -823,12 +824,23 @@ function cablearShell() {
       api.win.cierreDecidido?.();
     }
     cerrandoApp = true;
+    let cancelado = false;
     try {
       await Promise.all([guardarTodo(), recordarSesion()]);
+      /* Si algo no se pudo escribir, cerrar lo pierde: se pregunta. Con la
+         actualización ya lanzada no se puede frenar; ahí se preguntó antes. */
+      const sinGuardar = conTintaSinGuardar();
+      if (sinGuardar.length && !yaDecidido && api.win.preguntandoAntesDeCerrar) {
+        api.win.preguntandoAntesDeCerrar();
+        preguntandoCierre = true;
+        let seguir = true;
+        try { seguir = await confirmarSinTinta(sinGuardar); } finally { preguntandoCierre = false; }
+        if (!seguir) { cancelado = true; api.win.cancelarCierre(); }
+      }
     } catch (err) {
       console.error('[cerrar] no se pudo guardar todo:', err);
     } finally {
-      api.win.listoParaCerrar();
+      if (!cancelado) api.win.listoParaCerrar();
       cerrandoApp = false;
     }
   });
@@ -845,7 +857,13 @@ function cablearShell() {
   let instalarDecididoHasta = 0;
   Actualizar.antesDeInstalar(async () => {
     const pendientes = cambiosPendientes();
-    if (!pendientes.length) return true;
+    await guardarTodo();
+    const sinGuardar = conTintaSinGuardar();
+    if (sinGuardar.length && !await confirmarSinTinta(sinGuardar)) return false;
+    if (!pendientes.length) {
+      if (sinGuardar.length) instalarDecididoHasta = Date.now() + 15000;
+      return true;
+    }
     const seguir = await confirmarCierreConCambios(pendientes, { instalar: true });
     if (seguir) instalarDecididoHasta = Date.now() + 15000;
     return seguir;

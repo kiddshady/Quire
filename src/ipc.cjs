@@ -81,6 +81,7 @@ function register() {
   handle('docs:guardar-como', (bytes, nombre, filtros) => documentos.guardarComo(bytes, nombre, filtros));
   handle('docs:elegir-carpeta', () => documentos.elegirCarpeta());
   handle('docs:escribir', (carpeta, nombre, bytes, opciones) => documentos.escribir(carpeta, nombre, bytes, opciones));
+  handle('docs:tinta-mudada', (que) => documentos.tintaMudada(que));
   handle('docs:recientes', () => documentos.listarRecientes());
   handle('docs:olvidar-recientes', () => documentos.olvidarRecientes());
   /* Los PDFs con los que te abrieron por doble click. El renderer los reclama

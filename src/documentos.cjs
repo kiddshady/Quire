@@ -175,6 +175,31 @@ async function elegirVarios(opciones) {
   return leidos;
 }
 
+const TOMADO = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+/**
+ * Reemplaza un archivo sin romperlo. Escribir encima lo vacía primero: con el
+ * disco lleno o el pendrive desconectado a mitad de camino se perdían el viejo
+ * Y el nuevo. Se escribe al lado, se baja al disco y recién ahí toma su lugar.
+ */
+async function reemplazar(destino, datos) {
+  const tmp = path.join(path.dirname(destino), `.${path.basename(destino)}.${process.pid}-${Date.now().toString(36)}.tmp`);
+  try {
+    const f = await fs.open(tmp, 'wx');
+    try { await f.writeFile(datos); await f.sync(); } finally { await f.close(); }
+    for (let i = 0; ; i++) {
+      try { await fs.rename(tmp, destino); return; } catch (err) {
+        if (i >= 4 || !TOMADO.has(err.code)) throw err;
+        await new Promise((r) => setTimeout(r, 30 * 2 ** i));
+      }
+    }
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => {});
+    if (TOMADO.has(err.code)) throw new Error(`No se pudo reemplazar ${path.basename(destino)}: está abierto en otro programa o no hay permiso. El que estaba quedó como estaba.`);
+    throw err;
+  }
+}
+
 /**
  * Guardar bytes con diálogo. `defecto` es el nombre sugerido, no una ruta:
  * la carpeta la decide el diálogo, que recuerda la última que usó el usuario.
@@ -187,7 +212,7 @@ async function guardarComo(bytes, defecto, filtros = FILTROS) {
     filters: filtros,
   });
   if (r.canceled || !r.filePath) return null;
-  await fs.writeFile(r.filePath, Buffer.from(bytes));
+  await reemplazar(r.filePath, Buffer.from(bytes));
   return { ruta: r.filePath, nombre: path.basename(r.filePath) };
 }
 
@@ -219,7 +244,16 @@ async function escribirSinPisar(destino, datos) {
   for (let n = 1; n <= MAX_NUMERADOS; n++) {
     const candidato = n === 1 ? destino : path.join(dir, `${name} (${n})${ext}`);
     try {
-      await fs.writeFile(candidato, datos, { flag: 'wx' });
+      const f = await fs.open(candidato, 'wx');
+      try {
+        await f.writeFile(datos);
+      } catch (err) {
+        // A medio escribir no sirve, y quedaría como si hubiera salido bien.
+        await f.close().catch(() => {});
+        await fs.unlink(candidato).catch(() => {});
+        throw err;
+      }
+      await f.close();
       return candidato;
     } catch (err) {
       if (err.code !== 'EEXIST') throw err;
@@ -247,8 +281,28 @@ async function escribir(carpeta, nombre, bytes, opciones) {
     throw new Error('El destino se sale de la carpeta elegida');
   }
   if (opciones?.noPisar) return escribirSinPisar(destino, Buffer.from(bytes));
-  await fs.writeFile(destino, Buffer.from(bytes));
+  await reemplazar(destino, Buffer.from(bytes));
   return destino;
+}
+
+/* ── La tinta de un PDF que se mudó ─────────────────────────────────────────
+   Lo anotado se guarda con un id que sale de la ruta. Acá se busca una capa
+   con el mismo tamaño exacto en bytes cuyo PDF ya no está donde estaba: si
+   sigue ahí es una copia, y esa tinta es de la otra. Se mira en el main para
+   no mandarle al renderer todas las anotaciones de todos los documentos. */
+async function tintaMudada({ id, tamano } = {}) {
+  if (!Number.isFinite(tamano) || tamano <= 0) return null;
+  let mejor = null;
+  for (const t of await store.collection('tinta').list()) {
+    if (t.id === id || t.tamano !== tamano || !t.ruta) continue;
+    const paginas = Object.values(t.paginas || {}).filter((l) => Array.isArray(l) && l.length).length;
+    if (!paginas || (mejor && (mejor.actualizado || 0) >= (t.actualizado || 0))) continue;
+    // Solo «no existe» cuenta: con la unidad desconectada tampoco responde.
+    const falta = await fs.access(t.ruta).then(() => false, (err) => err.code === 'ENOENT');
+    const raiz = falta && await fs.access(path.parse(t.ruta).root).then(() => true, () => false);
+    if (raiz) mejor = { id: t.id, nombre: t.nombre || path.basename(t.ruta), ruta: t.ruta, paginas, actualizado: t.actualizado };
+  }
+  return mejor;
 }
 
 /* ── Recientes ──────────────────────────────────────────────────────────────
@@ -347,6 +401,7 @@ module.exports = {
   guardarComo,
   elegirCarpeta,
   escribir,
+  tintaMudada,
   listarRecientes,
   olvidarRecientes,
   encolar,

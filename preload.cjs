@@ -93,6 +93,8 @@ contextBridge.exposeInMainWorld('onyx', {
     /* Devuelve la ruta donde quedó. Con `{ noPisar: true }`, si el nombre ya
        está numera «nombre (2).ext» como Convertir, en vez de reemplazarlo. */
     escribir: (carpeta, nombre, bytes, opciones) => call('docs:escribir', carpeta, nombre, bytes, opciones),
+    /** La tinta de este PDF cuando estaba en otra carpeta: { id, nombre, ruta, paginas } o null. */
+    tintaMudada: (que) => call('docs:tinta-mudada', que),
     recientes: () => call('docs:recientes'),
     olvidarRecientes: () => call('docs:olvidar-recientes'),
     /** Los PDFs con los que te abrieron, en orden. [] si arrancaste la app a secas. */

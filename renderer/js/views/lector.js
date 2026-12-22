@@ -1836,7 +1836,7 @@ async function borrarTodaLaTinta() {
      todavía se esfumaba (lector-33). */
   const capa = S.tinta;
   const habia = new Map([...V.editores.keys()].map((n) => [n, capa.trazos(n)]));
-  await capa.borrarTodo();
+  if (!await attempt(async () => { await capa.borrarTodo(); return true; }, { errorTitle: 'No se pudo borrar la tinta' })) return;
   if (S.tinta !== capa) return;
   for (const [n, ed] of V.editores) ed.fundir({ salen: habia.get(n) || [] });
   actualizarBarraTinta();
@@ -2805,7 +2805,7 @@ export function viewLector() {
         <button class="ox-iconbtn ox-iconbtn--sm qr-tool${V.tintaActiva ? ' is-on' : ''}" id="qr-tinta-toggle"
                 data-tip="Anotar con la tablet" data-tip-key="Ctrl E"><i data-icon="tinta"></i></button>
         <button class="ox-iconbtn ox-iconbtn--sm" id="qr-presentar"
-                data-tip="Presentar" data-tip-key="F5"><i data-icon="presentar"></i></button>
+                data-tip="Presentar desde el principio (Mayús F5: desde esta página)" data-tip-key="F5"><i data-icon="presentar"></i></button>
 
         <div class="ox-spacer"></div>
 
@@ -3053,7 +3053,11 @@ export function atajosLector(e) {
      velo en vez de apretar el botón, y AvPág corría la hoja que no se ve—
      (lector-31). */
   if (Modal.isOpen || Menu.isOpen) return false;
-  const enCampo = /^(INPUT|TEXTAREA)$/.test(e.target.tagName);
+  /* El control de Grosor es un input pero no se escribe en él: después de
+     moverlo, Espacio, 1-4 y Ctrl+Z tienen que seguir andando. Suyas son solo
+     las teclas que lo mueven. */
+  const enCampo = e.target.tagName === 'TEXTAREA' || (e.target.tagName === 'INPUT'
+    && (e.target.type !== 'range' || /^(Arrow|Page|Home$|End$)/.test(e.key)));
 
   /* Presentar: F5 desde el principio y Mayús+F5 desde la que estás mirando,
      como en PowerPoint. Mientras se presenta, el teclado lo atiende

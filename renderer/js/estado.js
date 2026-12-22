@@ -24,6 +24,8 @@
 
 import { abrirDocumento } from './pdf/documento.js';
 import { CapaDeTinta } from './tinta/capa.js';
+import { Modal, Toast } from './overlays.js';
+import { plural } from './format.js';
 
 const api = window.onyx;
 
@@ -313,11 +315,38 @@ async function abrirUna(archivo, activarla, posicion) {
     activa = cambia ? i : pestanas.indexOf(actual);
     emitir('pestanas');
     if (cambia) emitir('documento');
+    ofrecerTintaMudada(p);
     return doc;
   } finally {
     S.cargando = Math.max(0, S.cargando - 1);
     emitir('cargando');
   }
+}
+
+/* Si este PDF se anotó cuando estaba en otra carpeta o se llamaba distinto, se
+   ofrece traer esa tinta. No se trae sola: que coincida el tamaño y falte el
+   archivo de antes es casi seguro, no seguro. No demora la apertura. */
+async function ofrecerTintaMudada(p) {
+  const m = await p.tinta.mudada().catch((err) => { console.warn('[tinta] no se pudo buscar la mudada', err?.message); return null; });
+  if (!m || !pestanas.includes(p)) return;
+  Toast.show({
+    title: 'Este PDF ya tenía anotaciones',
+    text: `Hay tinta en ${plural(m.paginas, 'página', 'páginas')} de cuando estaba en ${m.ruta}`,
+    icon: 'tinta',
+    duration: 15000,
+    action: {
+      label: 'Traerlas',
+      run: async () => {
+        if (!pestanas.includes(p)) return;
+        try {
+          p.tinta.onRecuperada?.(await p.tinta.traer(m.id));
+        } catch (err) {
+          console.error('[tinta] no se pudo traer', err?.message);
+          Toast.error('No se pudieron traer las anotaciones', 'Siguen guardadas donde estaban. Volvé a abrir el PDF para probar de nuevo.');
+        }
+      },
+    },
+  });
 }
 
 /** Trae al frente la pestaña con ese id. */
@@ -399,7 +428,14 @@ export async function cerrarPestana(id) {
   /* Lo que quedó sin guardar se escribe ANTES de soltar el documento: la capa
      de tinta guarda con 900 ms de retardo, y cerrar de golpe se comería el
      último trazo. */
-  await p.tinta?.guardar().catch(() => {});
+  try {
+    await p.tinta?.guardar();
+  } catch (err) {
+    /* No se pudo escribir (disco lleno, carpeta sin permiso, lo guardado antes
+       que no se deja leer). Cerrar igual tiraba lo anotado sin decir nada. */
+    console.error('[tinta] no se pudo guardar al cerrar', p.doc?.nombre, err?.message);
+    if (!await confirmarSinTinta([p])) { p.cerrando = false; return false; }
+  }
   // Después del await se vuelve a buscar: la lista pudo cambiar en el medio.
   const i = pestanas.indexOf(p);
   if (i < 0) return false;
@@ -422,6 +458,24 @@ export async function cerrarPestana(id) {
      todas sus hojas. */
   if ((pestanas[activa]?.doc ?? null) !== docAntes) emitir('documento');
   return true;
+}
+
+/** Las pestañas con anotaciones que todavía no llegaron al disco. */
+export const conTintaSinGuardar = () => pestanas.filter((p) => p.tinta?.sucia);
+
+/**
+ * Pregunta antes de perder tinta que no se pudo guardar. Devuelve true si se
+ * cierra igual. Cancelar no pierde nada: los trazos siguen en pantalla y el
+ * próximo cambio, o el próximo intento de cerrar, vuelve a probar.
+ */
+export function confirmarSinTinta(lista) {
+  const nombres = lista.map((p) => `«${p.doc?.nombre || 'documento.pdf'}»`).join(', ');
+  return Modal.confirm({
+    title: 'La tinta no se pudo guardar',
+    sub: `Lo último que anotaste en ${nombres} sigue en pantalla, pero no se pudo escribir en el disco. Si cerrás ahora, se pierde.`,
+    confirmLabel: 'Cerrar igual',
+    danger: true,
+  });
 }
 
 /** Cierra la pestaña activa (Ctrl+W). */

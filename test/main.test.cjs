@@ -413,6 +413,36 @@ function archivo(nombre, ...partes) {
 
   delete require.cache[claveElectron];
 
+  console.log('\nReemplazar sin romper, y la tinta de un PDF que se mudó');
+  {
+    const dir = path.join(TMP, 'reemplazar');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'a.pdf'), 'viejo');
+    await documentos.escribir(dir, 'a.pdf', Buffer.from('nuevo'));
+    ok('reemplaza y no deja temporales', fs.readFileSync(path.join(dir, 'a.pdf'), 'utf8') === 'nuevo' && fs.readdirSync(dir).length === 1, fs.readdirSync(dir).join());
+
+    // Una falla a mitad de la escritura (disco lleno): lo que estaba queda como estaba.
+    const abrirReal = fsp.open;
+    const roto = async (...a) => { const f = await abrirReal(...a); f.writeFile = async () => { throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); }; return f; };
+    fsp.open = roto;
+    const e1 = await documentos.escribir(dir, 'a.pdf', Buffer.from('otro')).then(() => null, (e) => e);
+    const e2 = await documentos.escribir(dir, 'b.png', Buffer.from('x'), { noPisar: true }).then(() => null, (e) => e);
+    fsp.open = abrirReal;
+    ok('con el disco lleno, el de antes sobrevive', e1?.code === 'ENOSPC' && fs.readFileSync(path.join(dir, 'a.pdf'), 'utf8') === 'nuevo');
+    ok('y no queda ninguno a medio escribir', e2?.code === 'ENOSPC' && fs.readdirSync(dir).join() === 'a.pdf', fs.readdirSync(dir).join());
+
+    const tinta = require('../src/store.cjs').collection('tinta');
+    const capa = (id, ruta, extra) => tinta.save({ id, ruta, nombre: path.basename(ruta), tamano: 5, actualizado: 1, paginas: { 1: [{ id: 't1' }] }, ...extra });
+    await capa('t-copia', path.join(dir, 'a.pdf'));
+    ok('si el PDF de antes sigue en su lugar, es una copia: no se ofrece', await documentos.tintaMudada({ id: 't-x', tamano: 5 }) === null);
+    await capa('t-mudada', path.join(dir, 'ya-no-esta.pdf'));
+    await capa('t-otro', path.join(dir, 'tampoco.pdf'), { tamano: 6 });
+    await capa('t-vacia', path.join(dir, 'vacia.pdf'), { paginas: { 1: [] }, actualizado: 9 });
+    const m = await documentos.tintaMudada({ id: 't-x', tamano: 5 });
+    ok('la de un PDF que ya no está, con el mismo tamaño, sí', m?.id === 't-mudada' && m.paginas === 1, JSON.stringify(m));
+    ok('y nunca la propia', await documentos.tintaMudada({ id: 't-mudada', tamano: 5 }) === null);
+  }
+
   fs.rmSync(TMP, { recursive: true, force: true });
   console.log(`\n═══ ${pass} ok · ${fail} fallas ═══\n`);
   process.exit(fail ? 1 : 0);
