@@ -37,7 +37,7 @@ import {
 } from '../motion.js';
 import { combinar, dividir, reorganizar, tituloClave, queFaltaClave } from '../imposicion/motor.js';
 import { aplanarTinta, contarTinta } from '../tinta/aplanar.js';
-import { exportarImagenes, FORMATOS, DPIS, medidaAlDPI, paginasQueNoEntran, nombrarPaginas } from '../exportar.js';
+import { exportarImagenes, FORMATOS, DPIS, medidaAlDPI, paginasQueNoEntran, nombrarPaginas, nombreDe, avisoNumerados } from '../exportar.js';
 import { resolverRango, aMM } from '../imposicion/plan.js';
 import { dpiDeclarado, giroDeOrientacion, medidaDePagina, medirImagen, orientacionExif } from '../imagenes.js';
 import { describirTamano } from '../pdf/documento.js';
@@ -1098,12 +1098,6 @@ function sugerirNombre(sufijo, base = S.doc?.nombre) {
   const limpio = (base || 'documento').replace(/\.(pdf|png|jpe?g|webp)$/i, '');
   return `${limpio}-${sufijo}.pdf`;
 }
-
-const nombreDe = (ruta) => String(ruta || '').split(/[\\/]/).pop();
-
-const avisoNumerados = (n) => (n
-  ? ` · ${n === 1 ? 'uno salió numerado' : `${n} salieron numerados`} para no pisar lo que ya estaba`
-  : '');
 
 const rotulo = (id) => {
   const b = BOTONES[id];

@@ -73,6 +73,13 @@ export function nombrarPaginas(lista) {
   return `Las páginas ${frase}`;
 }
 
+export const nombreDe = (ruta) => String(ruta || '').split(/[\\/]/).pop();
+
+/** La coletilla del aviso cuando algún archivo se numeró para no pisar otro. */
+export const avisoNumerados = (n) => (n
+  ? ` · ${n === 1 ? 'uno salió numerado' : `${n} salieron numerados`} para no pisar lo que ya estaba`
+  : '');
+
 /**
  * Exporta páginas como imágenes.
  *

@@ -35,7 +35,7 @@ import { plural } from '../format.js';
 import { reconcile, frase, tick, asentarPlegables, deslizarAncho, ocupar } from '../motion.js';
 import { reorganizar, tituloClave, queFaltaClave } from '../imposicion/motor.js';
 import { aplanarTinta } from '../tinta/aplanar.js';
-import { exportarImagenes } from '../exportar.js';
+import { exportarImagenes, nombreDe, avisoNumerados } from '../exportar.js';
 
 const api = window.onyx;
 const DPI_PNG = 300;
@@ -1168,12 +1168,21 @@ async function exportarPNG() {
       t.total = paginas.length;
       if (S.pestana === p && Router.name === 'paginas') pintarProgreso();
     }
+    let numerados = 0;
     const imagenes = await exportarImagenes(doc, {
       paginas,
       formato: 'png',
       dpi: DPI_PNG,
       capa: tinta,
       rotaciones,
+      /* Con varias, cada una se escribe apenas se codifica (herr-17) y se
+         numera si el nombre ya estaba (herr-18): exportar dos veces a la misma
+         carpeta borraba en silencio la tanda anterior. */
+      onImagen: carpeta ? async (imagen) => {
+        if (!vigente(p)) throw new Error('Se cerró la pestaña');   // conTrabajo lo calla
+        const ruta = await api.docs.escribir(carpeta, imagen.nombre, imagen.bytes, { noPisar: true });
+        if (nombreDe(ruta) !== imagen.nombre) numerados++;
+      } : undefined,
       onProgreso: (hecho) => {
         if (!t.total) return;
         t.hecho = hecho;
@@ -1182,7 +1191,7 @@ async function exportarPNG() {
     });
 
     if (!vigente(p)) return;
-    if (imagenes.length === 1) {
+    if (!carpeta) {
       const imagen = imagenes[0];
       const guardado = await api.docs.guardarComo(imagen.bytes, imagen.nombre, FILTRO_PNG);
       if (!guardado || !vigente(p)) return;
@@ -1194,16 +1203,10 @@ async function exportarPNG() {
       return;
     }
 
-    for (const imagen of imagenes) {
-      if (!vigente(p)) return;
-      await api.docs.escribir(carpeta, imagen.nombre, imagen.bytes);
-    }
-    if (!vigente(p)) return;
-
     const primera = imagenes[0];
     Toast.show({
       title: `${plural(imagenes.length, 'página exportada', 'páginas exportadas')} como PNG`,
-      text: `${primera.ancho} × ${primera.alto} px · ${carpeta}`,
+      text: `${primera.ancho} × ${primera.alto} px · ${carpeta}${avisoNumerados(numerados)}`,
       icon: 'download',
     });
   }, { errorTitle: 'No se pudo exportar como PNG' });

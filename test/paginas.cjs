@@ -1041,6 +1041,37 @@ async function correr() {
     ok('ninguna acción llegó a pdf-lib', r.cargas === 0 && r.modales === 0, `cargas ${r.cargas} · modales ${r.modales}`);
     ok('pasando el puntero sobre «Guardar como…» apagado, sale el tooltip con el porqué', /tiene contraseña/.test(tip || ''), String(tip));
   }
+
+  /* ── 17. Exportar dos veces a la misma carpeta no borra lo de antes ────── */
+  console.log('\n17. Exportar como PNG dos veces a la misma carpeta');
+  {
+    const pngs = () => fs.readdirSync(SALIDA).filter((x) => x.endsWith('.png')).sort();
+    for (const x of pngs()) fs.rmSync(path.join(SALIDA, x));
+    const exportar = async () => {
+      await js(`(async () => {
+        document.getElementById('org-todas').click();
+        await new Promise((r) => setTimeout(r, 200));
+        document.getElementById('org-exportar-png').click();
+      })()`);
+      // Listo cuando el botón se vuelve a prender y ya no hay barra.
+      for (let i = 0; i < 150; i++) {
+        await esperar(100);
+        if (i > 3 && await js("!document.getElementById('org-exportar-png').disabled")) break;
+      }
+      await esperar(300);
+      return js("[...document.querySelectorAll('.ox-toast')].at(-1)?.textContent || ''");
+    };
+    await exportar();
+    const una = pngs();
+    for (const x of una) fs.writeFileSync(path.join(SALIDA, x), 'lo de antes');
+    const aviso = await exportar();
+    const dos = pngs();
+    notas.push(['png-dos-veces', { una, dos, aviso }]);
+    ok('la primera tanda escribe una por página', una.length === 3, una.join(', '));
+    ok('la segunda sale numerada', dos.length === una.length * 2, dos.join(', '));
+    ok('y la primera queda como estaba', una.every((x) => fs.readFileSync(path.join(SALIDA, x), 'utf8') === 'lo de antes'), dos.join(', '));
+    ok('el aviso lo cuenta', /salieron numerados/.test(aviso), aviso);
+  }
   await js(`(async () => { const est = await import('./js/estado.js'); est.S.doc.conClave = false; est.S.pestana.organizar = null; await est.cerrar(); })()`);
   // Cerrar recuerda la sesión en disco: que termine antes de borrar la carpeta de datos.
   await esperar(800);
