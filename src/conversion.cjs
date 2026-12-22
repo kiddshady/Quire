@@ -14,7 +14,7 @@
    entre archivo y archivo o entre página y página (ver src/motor/corte.cjs).
    ═══════════════════════════════════════════════════════════════════════════ */
 
-const { app, BrowserWindow, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, dialog, shell, session, utilityProcess } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { mkdirSync } = require('node:fs');
@@ -216,19 +216,51 @@ function validarLote(files) {
   if (ocupado) throw new Error('Ya hay una conversión en marcha. Esperá a que termine.');
 }
 
+/**
+ * Corre un lote del motor en su propio proceso (src/conversion-proceso.cjs) y
+ * contesta lo mismo que contestaría acá. Sin utilityProcess —los tests con un
+ * Electron de mentira— corre en este.
+ */
+function correr(que, args) {
+  const { signal } = control;
+  if (!utilityProcess) return motor.pipeline[que]({ ...args, htmlToPdf, onProgress: emitir, signal });
+  return new Promise((resolve, reject) => {
+    const proceso = utilityProcess.fork(path.join(__dirname, 'conversion-proceso.cjs'), [], { serviceName: 'Quire - conversión' });
+    let listo = false;
+    const cortar = () => proceso.postMessage({ tipo: 'cortar' });
+    const terminar = (fn, valor) => {
+      if (listo) return;
+      listo = true;
+      signal.removeEventListener('abort', cortar);
+      proceso.kill();
+      fn(valor);
+    };
+    signal.addEventListener('abort', cortar, { once: true });
+    proceso.on('message', (m) => {
+      if (m.tipo === 'progreso') emitir(m.evento);
+      else if (m.tipo === 'fin') terminar(resolve, m.resultado);
+      else if (m.tipo === 'error') terminar(reject, Object.assign(new Error(m.mensaje), { name: m.nombre || 'Error', code: m.codigo }));
+      else if (m.tipo === 'imprimir') {
+        htmlToPdf(m.html).then((bytes) => ({ bytes }), (err) => ({ error: err?.message || String(err) }))
+          .then((r) => { if (!listo) proceso.postMessage({ tipo: 'impreso', id: m.id, ...r }); });
+      }
+    });
+    // Se quedó sin memoria o se cayó: la app sigue, y el lote lo dice.
+    proceso.on('exit', () => terminar(reject, new Error('La conversión se cortó de golpe. Probá con menos archivos o con el OCR apagado.')));
+    proceso.postMessage({ tipo: 'correr', que, args });
+  });
+}
+
 async function convertir({ files, outputs, options } = {}) {
   validarLote(files);
   if (!Array.isArray(outputs) || !outputs.length) throw new Error('Elegí al menos una salida.');
   ocupado = true;
   control = new AbortController();
   try {
-    return await motor.pipeline.convertBatch({
+    return await correr('convertBatch', {
       files,
       outputs,
       options: { ...(options || {}), ...rutasOcr(), destino: conDescargas(options?.destino) },
-      htmlToPdf,
-      onProgress: emitir,
-      signal: control.signal,
     });
   } finally {
     ocupado = false;
@@ -241,11 +273,9 @@ async function unir({ files, options } = {}) {
   ocupado = true;
   control = new AbortController();
   try {
-    return await motor.pipeline.mergeFiles({
+    return await correr('mergeFiles', {
       files,
       options: { ...(options || {}), destino: conDescargas(options?.destino) },
-      onProgress: emitir,
-      signal: control.signal,
     });
   } finally {
     ocupado = false;

@@ -53,21 +53,21 @@ function usarPdfjsParaTests(ns) {
 }
 
 /* Ceder el hilo en cada vuelta de los bucles largos (main-03, paso 1). El
-   motor corre en el proceso principal, y ahí pdf.js no tiene worker: cae al
-   «fake worker», que hace todo el trabajo en el mismo hilo. El setImmediate
+   motor corre en un proceso propio (src/conversion-proceso.cjs), y ahí pdf.js
+   no tiene worker: cae al «fake worker», que hace todo el trabajo en el mismo
+   hilo. Ceder es lo que deja entrar el mensaje de Cancelar. El setImmediate
    es un seguro barato, no una mejora medible: el bucle de páginas ya cedía
    solo (en 0 de 300 páginas faltó una vuelta del event loop), así que lo que
    llega por IPC ya se atendía entre página y página. Queda para que eso no
    dependa de cómo resuelva sus promesas la próxima versión de pdf.js.
 
-   Lo que NO arregla, medido en el main de Electron con un libro de 2000
+   Por qué el motor se fue del proceso principal (paso 2), medido en el main de Electron con un libro de 2000
    páginas (antes y después dan lo mismo, 285-316 ms de hueco máximo, lejos
    de los 50 ms que pide el plan): el hueco más largo está en el primer
    pedido a pdf.js, que indexa el documento entero y crece con el tamaño;
    después viene el armado del texto al final (~110 ms) y, con OCR, el
    render de cada página escaneada (~1,9 s por página a 300 dpi), que es
-   sincrónico. Eso se va con el utilityProcess (paso 2 de main-03), que
-   todavía no está: main-03 sigue abierto. */
+   sincrónico. Todo eso congelaba la ventana; ahora traba solo a su proceso. */
 const ceder = () => new Promise((r) => setImmediate(r));
 
 /* pdf.js rechaza con su mensaje en inglés («No password given», «Invalid PDF
