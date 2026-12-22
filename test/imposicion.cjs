@@ -628,6 +628,31 @@ app.whenReady().then(async () => {
     ok('y la letra debajo del resaltador sigue negra: multiplica, no la lava (tinta-07)', resaltada.minR <= 40 && resaltada.minG <= 40, JSON.stringify(resaltada));
   }
 
+  /* ── Un PDF recortado (CropBox) ───────────────────────────────────────── */
+  console.log('\nUn PDF con CropBox');
+  const recorte = await win.webContents.executeJavaScript(`(async () => {
+    const { PDFDocument, rgb } = await import('./vendor/pdf-lib/pdf-lib.mjs');
+    const { imponer } = await import('./js/imposicion/motor.js');
+    const { planCon } = await import('./js/imposicion/plan.js');
+    const { abrirDocumento } = await import('./js/pdf/documento.js');
+    const d = await PDFDocument.create();
+    const p = d.addPage([600, 800]);
+    p.drawRectangle({ x: 0, y: 0, width: 600, height: 800, color: rgb(1, 0, 0) });      // lo que el recorte esconde
+    p.drawRectangle({ x: 100, y: 100, width: 300, height: 300, color: rgb(0, 0, 1) });  // lo que se ve
+    p.setCropBox(100, 100, 300, 300);
+    const bytes = await d.save();
+    const doc = await abrirDocumento(bytes, { nombre: 'recorte.pdf' });
+    const geos = await doc.geometrias();
+    const r = await imponer(bytes, planCon({}), geos);
+    const sal = await abrirDocumento(r.bytes, { nombre: 'sale.pdf' });
+    const c = await sal.lienzo(1, { escala: 1, dpr: 1 });
+    const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let rojo = 0; let azul = 0;
+    for (let i = 0; i < px.length; i += 4) { if (px[i] > 200 && px[i + 1] < 60 && px[i + 2] < 60) rojo++; if (px[i + 2] > 200 && px[i] < 60) azul++; }
+    return { geo: [geos[0].anchoPt, geos[0].altoPt], rojo, azul };
+  })()`, true).catch((e) => ({ error: String(e) }));
+  ok('sale solo lo que se ve, sin lo que el recorte esconde', !recorte.error && recorte.geo[0] === 300 && recorte.azul > 5000 && recorte.rojo === 0, JSON.stringify(recorte));
+
   console.log(`\n----- errores de consola: ${errores.length} -----`);
   for (const e of errores) console.log('  ! ' + e);
   console.log(`\n═══ ${pass} ok · ${fail} fallas ═══`);

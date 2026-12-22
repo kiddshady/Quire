@@ -178,7 +178,7 @@ export async function imponer(bytes, plan, geometrias, { onProgreso, limiteHojas
      mete dieciséis copias del mismo contenido en el archivo. */
   const usadas = [...new Set(hojasAGenerar.flatMap((h) => h.colocaciones.map((c) => c.pagina)))].sort((a, b) => a - b);
   const paginasOrigen = usadas.map((n) => origen.getPage(n - 1));
-  const embebidas = await salida.embedPages(paginasOrigen);
+  const embebidas = await salida.embedPages(paginasOrigen, paginasOrigen.map(cajaVisible));
 
   const porNumero = new Map(usadas.map((n, i) => [n, embebidas[i]]));
   const rotacionIntrinseca = new Map(
@@ -228,6 +228,26 @@ export async function imponer(bytes, plan, geometrias, { onProgreso, limiteHojas
     desde: inicio,
     parcial: hojasAGenerar.length < calculo.hojas.length,
   };
+}
+
+/**
+ * El pedazo de la página que se ve: el CropBox recortado al MediaBox, igual que
+ * lo mide pdf.js. pdf-lib embebe el MediaBox entero si no se le dice nada, y un
+ * PDF de editorial o recortado en Acrobat salía aplastado, con los márgenes y
+ * las marcas que nadie veía en el lector.
+ */
+function cajaVisible(pagina) {
+  const m = pagina.getMediaBox();
+  const c = pagina.getCropBox();
+  const caja = {
+    left: Math.max(m.x, c.x),
+    bottom: Math.max(m.y, c.y),
+    right: Math.min(m.x + m.width, c.x + c.width),
+    top: Math.min(m.y + m.height, c.y + c.height),
+  };
+  // Un recorte que no pisa la hoja no recorta nada.
+  if (caja.right <= caja.left || caja.top <= caja.bottom) return { left: m.x, bottom: m.y, right: m.x + m.width, top: m.y + m.height };
+  return caja;
 }
 
 function tituloDe(plan, calculo) {
