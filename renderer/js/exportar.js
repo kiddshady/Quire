@@ -197,6 +197,10 @@ export async function exportarImagenes(doc, {
       pagina: n,
     };
 
+    /* Y lo que pdf.js guarda de la página: las imágenes decodificadas de un
+       libro escaneado quedaban todas en memoria hasta cerrar la pestaña. Si el
+       lector la está dibujando, pdf.js espera a que termine. */
+    doc.soltar?.(n);
     // Liberar el bitmap: a 600 dpi cada canvas son ~200 MB y quedarse con
     // todos en memoria voltea la app antes de la décima página.
     canvas.width = 0;

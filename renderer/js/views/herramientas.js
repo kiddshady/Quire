@@ -26,9 +26,9 @@
    de swap(), lo nuevo quieto debajo de un calco opaco que se esfuma.
    ═══════════════════════════════════════════════════════════════════════════ */
 
-import { S, alCambiar } from '../estado.js';
+import { S, alCambiar, alCerrarPestana } from '../estado.js';
 import { Icons } from '../icons.js';
-import { Toast } from '../overlays.js';
+import { Toast, Modal } from '../overlays.js';
 import Router from '../router.js';
 import { paint, head, empty, esc, attempt } from '../ui.js';
 import { fmtBytes, plural } from '../format.js';
@@ -974,7 +974,11 @@ function htmlExportar() {
 /** Lo que se va a exportar con las opciones de ahora. */
 function estadoExportar() {
   const e = V.exportar;
-  const paginas = resolverRango(e.rango, S.doc.paginas);
+  /* La misma gramática que Dividir: sin esto, «1-3 5-8» (sin la coma) exportaba
+     solo la página 1 y no lo decía en ningún lado. */
+  const malos = !e.rango || e.rango === 'todo' ? []
+    : String(e.rango).split(',').map((s) => s.trim()).filter((t) => t && (!TRAMO.test(t) || !resolverRango(t, S.doc.paginas).length));
+  const paginas = malos.length ? [] : resolverRango(e.rango, S.doc.paginas);
   const primera = paginas[0] || 1;
   const geo = S.geometrias[primera - 1];
   let medida = geo ? medidaAlDPI(geo, e.dpi) : null;
@@ -985,10 +989,14 @@ function estadoExportar() {
   if (medida && giro % 180 === 90) medida = { ...medida, ancho: medida.alto, alto: medida.ancho };
   // Todas las del rango, no solo la primera (imprimir-28).
   const grandes = paginasQueNoEntran(S.geometrias, paginas, e.dpi);
-  return { paginas, primera, medida, grandes, puede: paginas.length > 0 && !grandes.length };
+  return { paginas, malos, primera, medida, grandes, puede: paginas.length > 0 && !grandes.length };
 }
 
 function hintExportar(est) {
+  if (est.malos.length) {
+    const cuales = est.malos.slice(0, 3).map((m) => `«${esc(m)}»`).join(', ');
+    return `<span class="ox-danger">${est.malos.length === 1 ? `${cuales} no es un rango de este documento` : `No se entienden ${cuales}`}: van separados por coma, como 1-3, 5.</span>`;
+  }
   if (!est.medida) return '';
   let h = `La página ${est.primera} sale de <b class="ox-num">${est.medida.ancho} × ${est.medida.alto} px</b>.`;
   if (V.exportar.dpi >= 300) h += ' A esta resolución se puede volver a imprimir sin que se note.';
@@ -1119,19 +1127,37 @@ function ponerOcupado(id) {
   ocupar(document.getElementById(id), V.trabajando === id, rotulo(id));
 }
 
+/* Cerrar la pestaña que se está exportando o dividiendo suelta el documento en
+   la mitad: fallaba con un error crudo y dejaba la carpeta a medias. La misma
+   pregunta que hace Páginas con sus trabajos. */
+alCerrarPestana((p) => {
+  if (!V.trabajando || !V.docTrabajo || p.doc !== V.docTrabajo) return true;
+  return Modal.confirm({
+    title: '¿Cerrar sin terminar?',
+    sub: `«${p.doc.nombre}» todavía se está ${V.trabajando === 'qr-exp-hacer' ? 'exportando' : 'dividiendo'}. Si lo cerrás ahora, queda a medias.`,
+    confirmLabel: 'Cerrar igual',
+    danger: true,
+  });
+});
+
 /** Ocupa el botón mientras dura la operación y muestra el error si falla. */
 async function conTrabajo(id, fn) {
   if (V.trabajando) return;
   V.trabajando = id;
+  const doc = id === 'qr-exp-hacer' || id === 'qr-div-hacer' ? S.doc : null;
+  V.docTrabajo = doc;
   ponerOcupado(id);
   actualizarSeccion();
   try {
     await fn();
   } catch (err) {
+    // Si cerraste el documento a propósito, ya sabés que quedó a medias.
+    if (doc && !S.pestanas.some((p) => p.doc === doc)) return;
     console.error('[herramientas]', err);
     Toast.error('No se pudo completar', err.message);
   } finally {
     V.trabajando = null;
+    V.docTrabajo = null;
     ponerOcupado(id);
     actualizarSeccion();
   }

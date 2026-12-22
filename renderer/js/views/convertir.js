@@ -86,11 +86,20 @@ const V = {
    lote corriendo, sus spinners y sus barras siguen donde iban); si no, quedan
    esperando a que la abras. */
 export async function encolar(rutas) {
+  /* Uno que ya estaba también cuenta: si ya se convirtió vuelve a la cola (para
+     sacarlo en otro formato), y si estaba esperando, se dice. Antes soltarlo de
+     nuevo no hacía nada, ni siquiera llevaba a esta vista. */
+  const repetidas = V.cola.filter((d) => (rutas || []).includes(d.ruta));
+  const vuelven = repetidas.filter((d) => d.estado === 'listo');
+  vuelven.forEach(reponer);
+  if (vuelven.length) pintarCola();
+  if (repetidas.length > vuelven.length) Toast.show({ title: 'Ya estaba en la lista', icon: 'convertir' });
+
   const nuevas = (rutas || []).filter((r) => r && !V.cola.some((d) => d.ruta === r));
-  if (!nuevas.length) return 0;
+  if (!nuevas.length) return repetidas.length;
   const fichas = await attempt(() => api.conv.fichar(nuevas), { errorTitle: 'No se pudieron leer los archivos' });
-  if (!fichas?.length) return 0;
-  let sumados = 0;
+  if (!fichas?.length) return repetidas.length;
+  let sumados = repetidas.length;
   for (const f of fichas) {
     if (V.cola.some((d) => d.ruta === f.ruta)) continue;
     V.cola.push(nuevo(f));
@@ -99,6 +108,9 @@ export async function encolar(rutas) {
   pintarCola();
   return sumados;
 }
+
+/** De vuelta a la cola, como recién llegado. Lo que ya salió queda en el disco. */
+const reponer = (d) => Object.assign(d, { estado: 'cola', progreso: 0, etapa: '', salidas: [], error: null, meta: null });
 
 const nuevo = (f) => ({ ...f, estado: 'cola', progreso: 0, etapa: '', salidas: [], error: null });
 
@@ -254,6 +266,7 @@ function iconoDe(d) {
 }
 
 const accionesHTML = (d) => (d.estado === 'convirtiendo' ? '' : `
+  ${d.estado === 'listo' ? `<button class="ox-iconbtn ox-iconbtn--sm" data-repone data-tip="Convertir de nuevo">${Icons.svg('retry')}</button>` : ''}
   <button class="ox-iconbtn ox-iconbtn--sm" data-saca data-tip="Sacar de la lista">${Icons.svg('close')}</button>`);
 
 function chipsHTML(d) {
@@ -390,6 +403,12 @@ function clickEnCola(e) {
     if (!d || d.estado === 'convirtiendo') return;
     V.cola = V.cola.filter((x) => x !== d);
     pintarCola();
+    return;
+  }
+  const repone = e.target.closest('[data-repone]');
+  if (repone) {
+    const d = V.cola.find((x) => x.ruta === repone.closest('[data-key]')?.dataset.key);
+    if (d?.estado === 'listo') { reponer(d); pintarCola(); }
     return;
   }
   const abrir = e.target.closest('[data-abrir]');
