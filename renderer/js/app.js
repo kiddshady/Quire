@@ -1129,6 +1129,18 @@ function sincronizarColorVentana() {
 
 /* ══ Arranque ════════════════════════════════════════════════════════════════ */
 
+/* Lo llaman las DOS salidas del arranque: es opaco y va por encima de todo, y
+   con el error pintado abajo la app parecía colgada en el logo. */
+function quitarSplash() {
+  raf2(() => {
+    const splash = document.getElementById('boot-splash');
+    if (!splash) return;
+    splash.style.opacity = '0';
+    splash.addEventListener('transitionend', () => splash.remove(), { once: true });
+    setTimeout(() => splash.remove(), 600);
+  });
+}
+
 async function boot() {
   Icons.mount(document);
   Tooltip.init();
@@ -1147,6 +1159,7 @@ async function boot() {
   } catch (err) {
     paint(empty({ icon: 'alert', title: 'No se pudo iniciar', text: err.message }));
     console.error(err);
+    quitarSplash();
     return;
   }
 
@@ -1186,13 +1199,7 @@ async function boot() {
   Router.go('lector');
 
   // El splash se va recién cuando ya hay algo pintado debajo.
-  raf2(() => {
-    const splash = document.getElementById('boot-splash');
-    if (!splash) return;
-    splash.style.opacity = '0';
-    splash.addEventListener('transitionend', () => splash.remove(), { once: true });
-    setTimeout(() => splash.remove(), 600);
-  });
+  quitarSplash();
 
   /* Lo que no bloquea el primer pintado va después: leer las capacidades de
      las impresoras tarda ~1s porque las pide el subsistema de Windows. */
