@@ -664,6 +664,35 @@ app.whenReady().then(async () => {
       d.lectura = 'ok';
       await esperar(200);
       r.sola = s.sinLeer === false && s.trazos(4).length === 1 && !s.sucia;
+
+      // Lo dibujado mientras no se podía leer se guarda solo al recuperarse.
+      d.lectura = 'tomado';
+      window.setTimeout = (fn, ms, ...a) => real(fn, ms === 3000 ? 150 : ms, ...a);
+      const g = await abrir(4);
+      window.setTimeout = real;
+      g.esperaGuardado = 20;
+      nuevo(g);
+      await esperar(80);                // este guardado falla: sigue sin leerse
+      d.escritos.length = 0; d.lectura = 'ok';
+      await esperar(300);
+      r.guardoSola = !g.sucia && d.escritos.at(-1)?.paginas[1]?.length === 3;
+
+      // Cerrada, no escribe más: pisaría lo que anote la que se abra después.
+      d.escritos.length = 0;
+      nuevo(g); g.soltar();
+      await esperar(80);
+      r.trasSoltar = d.escritos.length;
+
+      // Traer la tinta de otra carpeta con algo ya dibujado acá: ids que no chocan.
+      d.guardado = { id: 'y', paginas: { 1: [viejo('s1'), { ...viejo('s4'), origen: 's2' }, { ...viejo('s5'), origen: 's2' }] } };
+      const t = new CapaDeTinta({ ruta: 'C:/x/mudado.pdf', nombre: 'mudado.pdf', tamano: 9 });
+      t.esperaGuardado = 1e9;
+      nuevo(t);
+      await t.traer('y');
+      r.traidos = { ids: new Set(t.trazos(1).map((x) => x.id)).size, cuenta: t.cuenta };
+      t.deshacer();
+      r.traidos.trasDeshacer = t.trazos(1).filter((x) => x.puntos[0][1] === 0).length;
+      r.traidos.quedan = t.trazos(1).length;
       salida.sinLeer = r;
       d.guardado = null; d.lectura = 'ok';
     }
@@ -1074,6 +1103,11 @@ app.whenReady().then(async () => {
     ok('deshacer después saca solo lo nuevo', sl.trasDeshacer === 's1,s2', JSON.stringify(sl));
     ok('borrar todo sin haber leído no borra el archivo', sl.borro === 0, JSON.stringify(sl));
     ok('y sin tocar nada se recupera sola', sl.sola === true, JSON.stringify(sl));
+    ok('lo dibujado mientras tanto se guarda sin esperar otro trazo', sl.guardoSola === true, JSON.stringify(sl));
+    ok('una capa de una pestaña cerrada no escribe más', sl.trasSoltar === 0, JSON.stringify(sl));
+    const tr = sl.traidos;
+    ok('traer tinta con algo ya dibujado no repite ids, y la goma sigue contando un trazo', tr.ids === 4 && tr.cuenta === 3, JSON.stringify(tr));
+    ok('y deshacer lo tuyo no se lleva nada de lo traído', tr.trasDeshacer === 3 && tr.quedan === 3, JSON.stringify(tr));
     const de = e.deshacer;
     ok('deshacer() y rehacer() devuelven la operación, con su página', de.pagina === 3 && de.rehacer === 3 && de.nada === false,
       JSON.stringify(de));
@@ -1151,9 +1185,9 @@ app.whenReady().then(async () => {
   } catch (err) { ok('el caso explotó', false, String(err?.message || err).slice(0, 200)); }
 
   /* El aviso de tinta-28 también va a la consola, una vez por racha de
-     fallos: los dos de la prueba son esperados, y cualquier otro cuenta. */
+     fallos: los dos de la prueba y el de la capa sin leer son esperados, y cualquier otro cuenta. */
   const esperados = errores.filter((x) => x.includes('[tinta] no se pudo guardar'));
-  ok('el fallo del disco queda en la consola, una vez por racha', esperados.length === 2, `${esperados.length}`);
+  ok('el fallo del disco queda en la consola, una vez por racha', esperados.length === 3, `${esperados.length}`);
   errores.splice(0, errores.length, ...errores.filter((x) => !/\[tinta\] no se pudo (guardar|leer)/.test(x)));
 
   console.log(`\n----- errores de consola: ${errores.length} -----`);

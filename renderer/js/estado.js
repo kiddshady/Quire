@@ -440,6 +440,7 @@ export async function cerrarPestana(id) {
   const i = pestanas.indexOf(p);
   if (i < 0) return false;
   const docAntes = pestanas[activa]?.doc ?? null;
+  p.tinta?.soltar();
   p.doc?.destruir();
   pestanas.splice(i, 1);
 

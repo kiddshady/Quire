@@ -123,6 +123,7 @@ export class CapaDeTinta {
     this.esperaRelectura = 3000;
     this._relectura = null;
     this._leyendo = null;
+    this._suelta = false;
     /** Avisa que lo guardado llegó tarde, con los trazos por página: hay que redibujar las hojas. */
     this.onRecuperada = null;
   }
@@ -380,12 +381,23 @@ export class CapaDeTinta {
   }
 
   /** Trae lo guardado y lo pone DEBAJO de lo que haya en pantalla. Devuelve
-      los trazos por página. Tira si no se puede leer. */
-  async #leer(desde = this.id) {
+      los trazos por página. Tira si no se puede leer. Con `renumerar`, los que
+      llegan toman ids nuevos de esta capa: ver traer(). */
+  async #leer(desde = this.id, { renumerar = false } = {}) {
     const guardado = await api.col('tinta').get(desde);
-    const entradas = Object.entries(guardado?.paginas || {});
+    let entradas = Object.entries(guardado?.paginas || {});
     // Se revisa todo antes de tocar nada: o entra entero o no entra.
     for (const [, lista] of entradas) if (!Array.isArray(lista)) throw new Error('la tinta guardada no tiene la forma esperada');
+    if (renumerar) {
+      // Un mismo id viejo da siempre el mismo nuevo: así los pedazos de la goma siguen contando como un trazo.
+      const nuevos = new Map();
+      const otro = (id) => {
+        if (!nuevos.has(id)) nuevos.set(id, `s${++this._contador}`);
+        return nuevos.get(id);
+      };
+      entradas = entradas.map(([n, lista]) => [n, lista.map((t) => (
+        { ...t, id: otro(t.id), ...(t.origen != null && { origen: otro(t.origen) }) }))]);
+    }
     for (const [n, lista] of entradas) {
       this.paginas.set(Number(n), [...lista, ...this.trazos(Number(n))]);
       for (const t of lista) {
@@ -411,6 +423,9 @@ export class CapaDeTinta {
       this.version++;               // lo aplanado que hubiera en caché ya no vale
       this.onRecuperada?.(llegaron);
       this.onCambio?.();
+      /* Lo anotado mientras no se podía leer quedó sin guardar, y su guardado
+         ya falló: sin esto esperaba al próximo trazo o al cierre. */
+      if (this.sucia && !this._suelta) this.#programarGuardado();
     }).finally(() => { this._leyendo = null; });
     return this._leyendo;
   }
@@ -426,18 +441,33 @@ export class CapaDeTinta {
     return api.docs.tintaMudada?.({ id: this.id, tamano: this.doc.tamano }) ?? null;
   }
 
-  /** Trae la tinta de `id` y la guarda como propia. Lo viejo se borra recién
-      con lo nuevo en el disco. Devuelve los trazos por página. */
+  /**
+   * Trae la tinta de `id` y la guarda como propia. Lo viejo se borra recién
+   * con lo nuevo en el disco. Devuelve los trazos por página.
+   *
+   * Se renumera porque las dos capas empezaron a contar en s1: si ya habías
+   * dibujado algo acá, deshacerlo se llevaba también el s1 que acababa de
+   * llegar, y para entonces el archivo viejo ya no estaba.
+   */
   async traer(id) {
-    const llegaron = await this.#leer(id);
+    const llegaron = await this.#leer(id, { renumerar: true });
     this.#marcar();
     await this.guardar();
     await api.col('tinta').remove(id).catch((err) => console.warn('[tinta] quedó la copia vieja', err?.message));
     return llegaron;
   }
 
+  /** La pestaña se cerró: nada de esta capa vuelve a escribir. Un reloj suelto
+      pisaría lo que se anote si el mismo PDF se abre de nuevo. */
+  soltar() {
+    this._suelta = true;
+    clearTimeout(this._guardado);
+    clearTimeout(this._relectura);
+  }
+
   #programarRelectura(quedan = 20) {
     clearTimeout(this._relectura);
+    if (this._suelta) return;
     this._relectura = setTimeout(() => {
       if (!this.sinLeer) return;
       this.#recuperar().catch(() => { if (quedan > 1) this.#programarRelectura(quedan - 1); });
