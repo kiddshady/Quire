@@ -165,6 +165,27 @@ function terminar() {
   await hasta(() => js(`!!document.querySelector('#cv-lista [data-repone]')`), 8000, 'no terminó la segunda');
   ok('soltarlo otra vez también', await js(`window.__conv.encolar([${JSON.stringify(txt)}])`) === 1 && await js('window.__conv.pendientes()') === 1);
 
+  // Un lote de dos: el primero termina y se devuelve a la cola mientras corre el segundo.
+  const txt2 = path.join(TMP, 'nota-2.txt');
+  fs.writeFileSync(txt2, 'otra nota');
+  await js(`window.__conv.encolar([${JSON.stringify(txt2)}]).then(() => 0)`);
+  await esperar(400);
+  let soltarLote; const lote = new Promise((r) => { soltarLote = r; });
+  const listo = { ok: true, outputs: [], error: null, meta: null };
+  ipcMain.removeHandler('conv:convertir');
+  ipcMain.handle('conv:convertir', async (e) => {
+    e.sender.send('conv:progreso', { type: 'file-done', index: 0, ...listo });
+    await lote;
+    return { ok: true, data: { results: [listo, listo], outDirs: [TMP] } };
+  });
+  await js(`document.getElementById('cv-convertir').click(); 0`);
+  await hasta(() => js(`!!document.querySelector('#cv-lista [data-repone]')`), 4000, 'no terminó el primero del lote');
+  await js(`document.querySelector('#cv-lista [data-repone]').click(); 0`);
+  await esperar(200);
+  soltarLote();
+  await esperar(600);
+  ok('devuelto a la cola en medio de un lote, ahí se queda', await js('window.__conv.pendientes()') === 1, String(await js('window.__conv.pendientes()')));
+
   console.log('\n7. Los atajos después de mover el Grosor');
   await js(`import('./js/router.js').then((m) => m.default.go('lector')); 0`);
   await esperar(900);

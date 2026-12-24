@@ -749,8 +749,10 @@ async function convertirAhora() {
       outputs: salidas,
       options: opcionesDelMotor(),
     });
-    // El resultado es la confirmación final; el progreso ya fue poniendo cada fila al día.
-    res.results.forEach((r, i) => { if (lote[i]) asentarResultado(lote[i], r); });
+    /* El resultado es la confirmación final; el progreso ya fue poniendo cada
+       fila al día. Solo las que siguen convirtiéndose: una que ya terminó y
+       devolviste a la cola mientras corría el resto volvía a quedar lista. */
+    res.results.forEach((r, i) => { if (lote[i]?.estado === 'convirtiendo') asentarResultado(lote[i], r); });
   } catch (err) {
     console.error('[convertir]', err);
     for (const d of lote) if (d.estado === 'convirtiendo') { d.estado = 'error'; d.error = err.message; }
